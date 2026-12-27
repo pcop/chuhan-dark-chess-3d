@@ -661,7 +661,37 @@ body,
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 6px;
+  margin-top: 8px;
+}
+
+.gallery-expr-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
   margin-top: 10px;
+}
+
+.expr-chip {
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(30, 38, 52, 0.85);
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.expr-chip:hover {
+  border-color: rgba(242, 193, 78, 0.6);
+  color: var(--text);
+}
+
+.expr-chip.active {
+  border-color: var(--gold);
+  background: rgba(242, 193, 78, 0.22);
+  color: var(--gold);
 }
 
 .piece-chip {

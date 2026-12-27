@@ -53,22 +53,53 @@
 
 ---
 
-## 4. Q 版角色模型與顯示模式（`src/three/chibiFactory.ts`）
+## 4. 日系黏土人 / 潮玩盲盒角色系統（`src/three/chibi/`）
 
-- **視覺狀態 `PieceVisualState`**：`'hidden'`（暗棋圓盤）、`'board'`（盤面明子）、`'selected'`（選取跳躍待機）、`'break'`（下班區後仰摸魚）。
-- **棋字顯示模式 `PieceDisplayMode`**：
-  - `badge`（預設）：顯示 Q 版 3D 模型 + 頭頂 `THREE.Sprite` 浮動棋徽（`depthTest: false`，可透過 `selected`/`target`/懸停即時放大與發光）。
-  - `tactical`：切換為經典平面 3D 雕刻象棋圓盤，並自動移動鏡頭至俯視角度。
-  - `pure`：隱藏浮動棋徽以純粹賞玩角色；僅在滑鼠懸停、選取或作為可吃目標時暫時浮現棋徽。
-- **7 大兵種造型與次級動畫（`AnimHooks`）**：
-  - **帥 / 將**：冕冠珠簾、毛領披風（`cape` 隨風擺動）與畫大餅權杖。
-  - **仕 / 士**：展腳幞頭、圓框眼鏡、玉珮、KPI 長條圖寫字板與雞毛撢子。
-  - **相 / 象**：包頭玉佩、白鬍、念珠、冒煙巨型保溫杯（`steamPuffs` 粒子上升）與太極拐杖。
-  - **俥 / 車**：戰盔羽翎、輻條戰車（`wheels` 轉動）、保險桿盾牌與方天畫戟。
-  - **傌 / 馬**：馬頭兜帽、耳麥綠燈、平底黑鍋與便利貼需求單。
-  - **炮 / 包**：工程師帽、反光護目鏡、天線背包、銅製小砲與閃爍引線火花（`fuseSpark`）。
-  - **兵 / 卒**：刺蝟髮型、飄動頭帶（`headbandTails`）、黑眼圈汗滴、背後長槍、火漆離職信與冰美式。
-- **角色圖鑑展示台（`src/three/galleryViewer.ts`）**：獨立 `WebGLRenderer` 與旋轉圓台，支援滑鼠拖曳 360° 旋轉檢視並觸發招牌動作（`triggerEmote`）。
+角色系統由 `src/three/chibiFactory.ts` 統一 re-export，並拆分為 6 個模組，採模組級共用幾何與材質快取池（`geoCache` / `matCache`），避免 32 顆棋子重複配置 GPU 記憶體；`rig.dispose()` 僅釋放該角色私有的臉部、底座與棋徽材質，確保共用快取不被誤毀。
+
+### 4.1 材質與光影質感（`materials.ts`）
+- 啟用 Three.js `RoomEnvironment`（經 `PMREMGenerator` 烘焙）提供虛擬攝影棚環境反射，`SceneManager` 依地形動態調整 `environmentIntensity`（`valley: 0.62`、`chibi: 0.50`、`snow: 0.68`）。
+- **皮膚 / 髮絲 / 木頭**：霧面溫潤 PVC（`MeshStandardMaterial`，`roughness: 0.68~0.82`）。
+- **盔甲 / 金屬 / 徽章 / 漆件**：`MeshPhysicalMaterial` 搭配 `clearcoat` 清漆光澤（`0.55~0.85`），呈現潮玩盲盒的質感對比。
+- **造型幾何**：使用 `LatheGeometry` 打造順滑梨形軀幹與復古銅砲，`RoundedBoxGeometry` 打造圓潤帽飾、道具與護具。
+
+### 4.2 5 態高解析曲面臉部與道具貼圖（`faceTextures.ts`）
+- 頭部前方掛載正向對齊 `+Z`（無鏡像）之透明曲面貼片（`SphereGeometry` 局部球冠），搭配 `polygonOffset` 避免 Z-fighting。
+- 512×512 透明底 `CanvasTexture` 支援 5 種即時表情（`ExpressionState`）：
+  - `normal`：7 兵種各自待機個性臉（自信挑眉、慈祥瞇眼、黑眼圈波浪嘴等）。
+  - `attack`：怒目斜眉、瞳孔高光收斂發亮、張口吶喊。
+  - `shocked`：縮點驚恐眼、冷汗 dread 線與驚叫嘴。
+  - `sleepy`：放鬆 `u u` 閉眼加小泡泡（下班區摸魚打盹專用）。
+  - `happy`：燦爛彎月笑眼與星光（翻開瞬間、招牌動作與勝利歡呼專用）。
+- 額外生成專屬道具貼圖：黑將「凌晨 2 點群組 +1」手機、黑士「Q4 負成長潛力↑」平板、黑象「祖傳伺服器」LED 面板、黑馬「臨時改規格!」白板、紅兵「離職信」與黑卒「勞動申訴書」。
+
+### 4.3 階級分層底座與正面銘牌（`pedestal.ts`）
+- **Tier 3（Lv.6~7 帥/將/仕/士）**：三層高底座＋雙金屬光環＋四角寶石釘。
+- **Tier 2（Lv.3~5 相/象/俥/車/傌/馬）**：雙層圓角底座＋腰環。
+- **Tier 1（Lv.1~2 炮/包/兵/卒）**：精簡俐落薄座＋單邊框線。
+- 正面（`+Z`）安裝微傾 28° 高對比棋字銘牌，搭配更鮮明的兵種縮放差（`general: 1.18` 至 `soldier: 0.88`），讓 `pure` 純 3D 模式不依賴頭頂棋徽也能秒認。
+
+### 4.4 視覺狀態與顯示模式（`index.ts`）
+- **視覺狀態 `PieceVisualState`**：`'hidden'`（暗棋圓盤）、`'board'`（盤面明子）、`'selected'`（選取跳躍待機）、`'break'`（下班區後仰打盹搖頭晃腳 + `sleepy` 表情）。
+- **棋字顯示模式 `PieceDisplayMode`**：預設維持 `badge`（Q 版模型 + 頭頂 `THREE.Sprite` 棋徽）；另支援 `tactical`（平面 3D 雕刻象棋圓盤 + 俯視視角）與 `pure`（隱藏頭頂棋徽純賞玩，懸停/選取/目標時暫顯）。
+- **雙腿關節與骨架**：補齊 `leftLeg` / `rightLeg` 關節，支援小碎步移動、選取跳躍、下班晃腳、勝利歡呼與表情切換。
+
+### 4.5 紅黑雙陣營 14 位專屬角色（`archetypes.ts`）
+
+| 兵種 | 紅方：霸王集團（金紅古風商務） | 黑方：漢王科技（玄青科技新創古風） |
+| --- | --- | --- |
+| **帥 / 將** | 帝王冕冠、珠簾、毛領披風（`cape`）、畫大餅權杖 | 流線科技冠冕、單耳藍牙、立領賽博披風（`cape`）、發光「+1」手機權杖 |
+| **仕 / 士** | 展腳幞頭、金絲圓眼鏡、玉珮、KPI 寫字板、雞毛撢子 | 窄翼科技官帽、方框金屬眼鏡、發光 PPT 平板、雷射簡報筆 |
+| **相 / 象** | 玉佩包頭巾、白鬍念珠、冒煙保溫杯（`steamPuffs`）、太極杖 | 玉簪道士髻、白鬍、冒煙人蔘茶壺（`steamPuffs`）、祖傳伺服器主機箱（`glowPanels`） |
+| **俥 / 車** | 紅纓翼盔、木輪金框戰車（`wheels`）、方天畫戟 | 護目戰盔、霓虹青光圈戰車（`wheels`）、科技能量長槍 |
+| **傌 / 馬** | 絨毛馬耳兜帽、耳麥、鑄鐵黑鍋、彩色便利貼 | 馬尾戰帽、單片 AR 鏡片、黑鍋盾牌、「臨時改規格」白板 |
+| **炮 / 包** | 鴨舌帽、反光護目鏡、`Lathe` 銅砲、引線火花（`fuseSpark`） | 連帽兜帽、發光護目鏡、天線背包、電磁狙擊砲（`chargeRings`） |
+| **兵 / 卒** | 刺蝟頭、紅金頭帶（`headbandTails`）、離職信、冰美式 | 反戴鴨舌帽、青色頭帶（`headbandTails`）、勞動申訴書、能量飲料罐 |
+
+### 4.6 3D 圖鑑攝影棚展台（`src/three/galleryViewer.ts`）
+- 內建 `RoomEnvironment` 柔光反射與雙層金屬/青光展示圓台。
+- 支援 360° 水平拖曳、上下傾角調整與滾輪縮放（距離 `2.7~6.2`）。
+- 提供 5 態表情即時預覽鈕（待機／攻擊／驚嚇／摸魚／勝利）與招牌動作演出。
 
 ---
 
@@ -78,15 +109,16 @@
   - 懸停白環、選取旋轉八角金環、移動翠綠脈動環、吃子紅色（盲炮橘色）脈動環。
   - 炮跳吃路徑使用 `THREE.QuadraticBezierCurve3` + `TubeGeometry` 繪製 3D 拋物線弧，跨越 `screenPos`。
 - **`src/three/animator.ts`**：
-  - `playFlip`（0.54s）：起跳高速旋轉暗棋 → 爆出金色煙 puff → 切換為 Q 版角色並彈性落地。
-  - `playMove`（0.32s）：面向移動方向、拋物線跨步前傾落地。
-  - `playCapture`：
+  - `playFlip`（0.56s）：起跳旋轉暗棋 → 爆出金色煙 puff → 切換 Q 版角色以 `happy` 表情彈性落地揮手。
+  - `playMove`（0.36s）：面向移動方向，雙腿與雙臂交替擺動小碎步前進。
+  - `playCapture`（攻擊方切 `attack`，目標切 `shocked`）：
     - 盲炮會先執行 `playFlip` 揭曉目標。
-    - 炮擊：沿二次貝茲曲線發射橘黃砲彈飛越炮台 → 撞擊爆發火花、觸發震動 → 攻擊方進格、目標擊飛至下班區。
-    - 近戰：後拉蓄力 → 加速衝撞 → 爆發粒子與震動 → 目標旋轉拋飛至下班區。
-    - 若為 `isKeyMoment`，呼叫鏡頭特寫 `focusKeyMoment` 並在 1.35 秒後平滑拉回。
+    - **兵剋帥專屬演出**：延長特寫焦點、蓄力高跳揮信暴擊，爆發金色粒子與彩色紙屑（`spawnConfetti`）及強烈震動。
+    - **炮擊專屬演出**：架砲前傾 → 後座力後傾回彈；紅方射出橘金砲彈、黑方射出霓虹青電磁能量彈。
+    - **近戰專屬演出**：後拉蓄力 → 跨步揮砍武器撞擊爆發粒子。
+    - **擊飛至下班區（`launchToBreakArea`）**：目標保持 `shocked` 表情與四肢驚慌亂揮飛進下班區，落地轉為 `break`（`sleepy` 打盹）。
 - **`src/three/sceneManager.ts`**：
-  - 使用 `ACESFilmicToneMapping`（`exposure = 1.08`）、`PCFSoftShadowMap`（`2048×2048` 陰影貼圖）、最大 DPR 限制為 `2`。
+  - 使用 `ACESFilmicToneMapping`（`exposure = 1.08`）、`PCFSoftShadowMap`（`2048×2048` 陰影貼圖）、最大 DPR 限制為 `2`，並於分出勝負時觸發存活勝方棋子的 `triggerVictory()` 歡呼動畫。
   - 大廳背景模式會緩慢環繞預覽地形與棋盤（`orbitPreview`）。
   - 支援俯視視角切換（`toggleTopDownView`）、180° 轉向（`toggleRotate180`）與 PvP 自動轉向（`setCameraSideIndex`）。
 

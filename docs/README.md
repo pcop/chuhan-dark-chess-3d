@@ -56,11 +56,18 @@
     │   ├── boardLayout.ts        # 棋盤常數、確定性高度函式與座標轉換
     │   ├── textures.ts           # CanvasTexture 程式化貼圖生成與快取
     │   ├── terrain.ts            # 三套主題地形、GLSL 天空球、河流、木橋、下班區與粒子
-    │   ├── chibiFactory.ts       # Q 版武將模型工廠、三種顯示模式與次級動畫
+    │   ├── chibiFactory.ts       # 向後相容 re-export 入口（轉發至 chibi/）
+    │   ├── chibi/                # 日系黏土人 / 潮玩盲盒角色系統
+    │   │   ├── types.ts          # 視覺狀態、5 態表情、次級動畫鉤子與 PieceRig 型別
+    │   │   ├── materials.ts      # 共用幾何/材質快取池與 PVC/清漆材質工廠
+    │   │   ├── faceTextures.ts   # 512px 曲面臉部 5 態貼圖、銘牌與專屬道具貼圖
+    │   │   ├── pedestal.ts       # 3 階分層收藏底座與正面微傾 28° 棋字銘牌
+    │   │   ├── archetypes.ts     # 紅黑雙陣營 14 位社畜武將專屬造型與道具
+    │   │   └── index.ts          # PieceRig 組裝、雙腿骨架、表情切換與安全 dispose()
     │   ├── highlights.ts         # 選取/懸停/合法步光環與 3D 炮跳弧線
-    │   ├── animator.ts           # 翻棋、移動、近戰撞擊、炮彈拋物線與擊飛動畫
-    │   ├── sceneManager.ts       # Renderer、Camera、OrbitControls、Raycasting 與主迴圈
-    │   └── galleryViewer.ts      # 社畜武將 3D 圖鑑旋轉展示台
+    │   ├── animator.ts           # 翻棋、碎步移動、兵剋帥甩信暴擊、炮擊後座力與擊飛
+    │   ├── sceneManager.ts       # Renderer、RoomEnvironment、Camera、Raycasting 與主迴圈
+    │   └── galleryViewer.ts      # 社畜武將 3D 圖鑑攝影棚展台（5 態表情與縮放）
     ├── audio/
     │   └── audioEngine.ts        # Web Audio 五聲音階 BGM 排程器與 15 種 SFX
     └── ui/

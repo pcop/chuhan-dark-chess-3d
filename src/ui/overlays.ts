@@ -15,6 +15,7 @@ import {
   Side,
   TerrainTheme,
 } from '../game/types';
+import { ExpressionState } from '../three/chibiFactory';
 import { GalleryViewer } from '../three/galleryViewer';
 
 export interface MatchConfig {
@@ -332,6 +333,7 @@ export class GalleryModal {
   private viewer: GalleryViewer | null = null;
   private activeSide: Side = 'red';
   private activeType: PieceType = 'general';
+  private activeExpr: ExpressionState = 'normal';
   private onClickSfx: () => void;
 
   constructor(parent: HTMLElement, onClickSfx: () => void) {
@@ -366,7 +368,7 @@ export class GalleryModal {
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <div>
             <h2 style="font-size:20px;color:#f2c14e;">社畜武將 3D 圖鑑</h2>
-            <p style="font-size:12px;color:#b7c0cc;">在左側拖曳即可 360° 旋轉賞玩 Q 版角色模型</p>
+            <p style="font-size:12px;color:#b7c0cc;">拖曳 360° 旋轉・滾輪縮放檢視盲盒細節・點擊下方按鈕預覽 5 種表情</p>
           </div>
           <button type="button" class="btn" data-act="close">關閉 ✕</button>
         </div>
@@ -378,6 +380,13 @@ export class GalleryModal {
               <button type="button" class="btn" data-side="black">黑方・漢王科技</button>
             </div>
             <div class="gallery-viewport"></div>
+            <div class="gallery-expr-row">
+              <button type="button" class="expr-chip" data-expr="normal">待機</button>
+              <button type="button" class="expr-chip" data-expr="attack">攻擊</button>
+              <button type="button" class="expr-chip" data-expr="shocked">驚嚇</button>
+              <button type="button" class="expr-chip" data-expr="sleepy">摸魚</button>
+              <button type="button" class="expr-chip" data-expr="happy">勝利</button>
+            </div>
             <div class="gallery-piece-grid"></div>
           </div>
           <div class="gallery-bio"></div>
@@ -395,6 +404,20 @@ export class GalleryModal {
         this.activeSide = btn.getAttribute('data-side') as Side;
         this.updateSelection();
       });
+    });
+    this.el.querySelectorAll('[data-expr]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.onClickSfx();
+        this.activeExpr = btn.getAttribute('data-expr') as ExpressionState;
+        this.syncExprButtons();
+        this.viewer?.setExpression(this.activeExpr);
+      });
+    });
+  }
+
+  private syncExprButtons(): void {
+    this.el.querySelectorAll('[data-expr]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-expr') === this.activeExpr);
     });
   }
 
@@ -456,6 +479,8 @@ export class GalleryModal {
       this.viewer?.triggerEmote();
     });
 
+    this.syncExprButtons();
     this.viewer?.showCharacter(this.activeSide, this.activeType);
+    this.viewer?.setExpression(this.activeExpr);
   }
 }

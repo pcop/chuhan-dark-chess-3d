@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   BoardCoord,
   GameEvent,
@@ -22,6 +23,7 @@ export class SceneManager {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
+  private envRT: THREE.WebGLRenderTarget;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
   private raycaster = new THREE.Raycaster();
@@ -86,6 +88,14 @@ export class SceneManager {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
+
+    // Virtual studio environment map for blind-box lacquer / metallic clearcoat reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRT = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRT.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -152,6 +162,8 @@ export class SceneManager {
       this.terrainRig.fogColor.getHex(),
       this.terrainRig.fogDensity
     );
+    this.scene.environmentIntensity =
+      theme === 'chibi' ? 0.5 : theme === 'snow' ? 0.68 : 0.62;
   }
 
   public syncState(state: GameState): void {
@@ -161,9 +173,10 @@ export class SceneManager {
     this.highlights.setSelected(null, this.currentTheme);
     this.hoveredPieceId = null;
 
-    // Clear existing piece meshes cleanly
+    // Clear existing piece meshes & private materials cleanly
     for (const rig of this.pieceRigs.values()) {
       this.piecesRoot.remove(rig.root);
+      rig.dispose();
     }
     this.pieceRigs.clear();
 
@@ -364,6 +377,16 @@ export class SceneManager {
         onImpactSfx
       );
       actorRig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
+    }
+
+    // Victory celebration cheer for surviving winners!
+    if (event.gameOver && event.gameOver.winner !== 'draw') {
+      const winnerSide = event.gameOver.winner;
+      for (const rig of this.pieceRigs.values()) {
+        if (rig.piece.alive && rig.piece.revealed && rig.piece.side === winnerSide) {
+          rig.triggerVictory();
+        }
+      }
     }
   }
 
@@ -574,7 +597,12 @@ export class SceneManager {
     this.renderer.domElement.removeEventListener('pointerdown', this.pointerDownHandler);
     this.renderer.domElement.removeEventListener('pointerup', this.pointerUpHandler);
     this.controls.dispose();
+    for (const rig of this.pieceRigs.values()) {
+      rig.dispose();
+    }
+    this.pieceRigs.clear();
     if (this.terrainRig) this.terrainRig.dispose();
+    this.envRT.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

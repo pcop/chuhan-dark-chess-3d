@@ -470,9 +470,9 @@ export function getArmorTexture(side: Side, type: PieceType): THREE.CanvasTextur
 
   const [c, ctx] = makeCanvas(256, 256);
   const isRed = side === 'red';
-  const base = isRed ? '#b82424' : '#1b2a3b';
-  const dark = isRed ? '#7c1414' : '#0f1824';
-  const trim = isRed ? '#f4c542' : '#45d4e6';
+  const base = isRed ? '#b82424' : '#162536';
+  const dark = isRed ? '#751212' : '#0b1420';
+  const trim = isRed ? '#f5c542' : '#45e0f0';
   const sash = isRed ? '#f7d574' : '#7ae7f5';
 
   // Rich fabric / lacquer gradient base
@@ -483,16 +483,39 @@ export function getArmorTexture(side: Side, type: PieceType): THREE.CanvasTextur
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Traditional scale-armor pattern along lower half
-  ctx.strokeStyle = isRed ? 'rgba(244, 197, 66, 0.34)' : 'rgba(69, 212, 230, 0.3)';
-  ctx.lineWidth = 3;
-  for (let row = 0; row < 5; row++) {
-    const y = 132 + row * 24;
-    const offset = row % 2 === 0 ? 0 : 16;
-    for (let x = -16 + offset; x < 272; x += 32) {
+  if (isRed) {
+    // Traditional golden scale-armor pattern for 霸王集團
+    ctx.strokeStyle = 'rgba(244, 197, 66, 0.38)';
+    ctx.lineWidth = 3;
+    for (let row = 0; row < 5; row++) {
+      const y = 132 + row * 24;
+      const offset = row % 2 === 0 ? 0 : 16;
+      for (let x = -16 + offset; x < 272; x += 32) {
+        ctx.beginPath();
+        ctx.arc(x, y, 16, 0, Math.PI, false);
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Cyber hex/circuit panel lines for 漢王科技
+    ctx.strokeStyle = 'rgba(69, 224, 240, 0.32)';
+    ctx.lineWidth = 2.5;
+    for (let y = 136; y < 252; y += 26) {
       ctx.beginPath();
-      ctx.arc(x, y, 16, 0, Math.PI, false);
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
       ctx.stroke();
+    }
+    for (let x = 24; x < 256; x += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, 128);
+      ctx.lineTo(x + 12, 164);
+      ctx.lineTo(x - 10, 220);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(90, 242, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(x + 12, 164, 3.5, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 

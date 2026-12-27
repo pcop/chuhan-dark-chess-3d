@@ -21,11 +21,11 @@ flowchart TB
         SceneMgr["sceneManager.ts (場景與鏡頭)"]
         Layout["boardLayout.ts (高度與座標)"]
         Terrain["terrain.ts (三套地形)"]
-        Chibi["chibiFactory.ts (Q版角色)"]
+        Chibi["chibi/ (黏土人角色系統)"]
         Textures["textures.ts (程式化貼圖)"]
         Highlights["highlights.ts (高亮與炮弧)"]
-        Animator["animator.ts (動作與粒子)"]
-        Gallery["galleryViewer.ts (圖鑑展示台)"]
+        Animator["animator.ts (招式與表情動畫)"]
+        Gallery["galleryViewer.ts (圖鑑攝影棚)"]
     end
 
     subgraph UILayer["UI 覆蓋層 (src/ui/)"]
