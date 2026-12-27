@@ -9,7 +9,12 @@ import {
   TerrainTheme,
 } from '../game/types';
 import { PieceAnimator } from './animator';
-import { boardToWorld, getBreakAreaSlot } from './boardLayout';
+import {
+  BOARD_DEPTH,
+  BOARD_WIDTH,
+  boardToWorld,
+  getBreakAreaSlot,
+} from './boardLayout';
 import { createPieceRig, PieceDisplayMode, PieceRig } from './chibiFactory';
 import { BoardHighlights } from './highlights';
 import { buildTerrain, TerrainRig } from './terrain';
@@ -18,6 +23,15 @@ export interface SceneCallbacks {
   onTileClick: (coord: BoardCoord) => void;
   onTileHover: (coord: BoardCoord | null) => void;
 }
+
+interface CameraPose {
+  pos: THREE.Vector3;
+  target: THREE.Vector3;
+  distance: number;
+}
+
+const PORTRAIT_ASPECT_THRESHOLD = 0.85;
+const TAP_DRAG_THRESHOLD_PX = 10;
 
 export class SceneManager {
   private container: HTMLElement;
@@ -53,6 +67,9 @@ export class SceneManager {
   private savedCamTarget: THREE.Vector3 | null = null;
   private focusTimer = 0;
   private cameraAngle180 = false;
+  private wasPortrait = false;
+  private framedDistance = 18;
+  private orientationTimer: number | null = null;
 
   private lastHoverKey = '';
   private hoveredPieceId: string | null = null;
@@ -61,32 +78,35 @@ export class SceneManager {
   private lastGameState: GameState | null = null;
   private callbacks: SceneCallbacks;
   private resizeHandler: () => void;
+  private orientationHandler: () => void;
+  private blurHandler: () => void;
   private pointerMoveHandler: (e: PointerEvent) => void;
   private pointerDownHandler: (e: PointerEvent) => void;
   private pointerUpHandler: (e: PointerEvent) => void;
+  private pointerCancelHandler: (e: PointerEvent) => void;
+  private contextMenuHandler: (e: MouseEvent) => void;
   private downPos = { x: 0, y: 0 };
+  private activePointers = new Set<number>();
+  private primaryPointerId: number | null = null;
+  private multiTouchActive = false;
 
   constructor(container: HTMLElement, initialTheme: TerrainTheme, callbacks: SceneCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
 
+    const { width: initW, height: initH } = this.getViewportSize();
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(
-      44,
-      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.2,
-      140
-    );
-    this.camera.position.set(0, 12.2, 13.8);
+    this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.2, 140);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.renderer.setSize(initW, initH);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     // Virtual studio environment map for blind-box lacquer / metallic clearcoat reflections
@@ -101,17 +121,25 @@ export class SceneManager {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
-    this.controls.minDistance = 8.2;
-    this.controls.maxDistance = 26;
-    this.controls.minPolarAngle = 0.25;
+    this.controls.minPolarAngle = 0.12;
     this.controls.maxPolarAngle = Math.PI * 0.44;
-    // Left click reserved for picking chess pieces; right-drag rotates view
+    // Left click reserved for picking chess pieces; right-drag rotates view on desktop
     this.controls.mouseButtons = {
       LEFT: null as unknown as THREE.MOUSE,
       MIDDLE: THREE.MOUSE.DOLLY,
       RIGHT: THREE.MOUSE.ROTATE,
     };
-    this.controls.target.set(0, 0.2, 0);
+    // 1-finger drag rotates camera, 2-finger pinch zooms cleanly (pan disabled)
+    this.controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+
+    this.wasPortrait = this.isPortrait();
+    const initialPose = this.computeCameraPose(false);
+    this.camera.position.copy(initialPose.pos);
+    this.controls.target.copy(initialPose.target);
+    this.updateControlDistanceLimits(initialPose.distance);
     this.controls.update();
 
     this.scene.add(this.piecesRoot);
@@ -122,28 +150,189 @@ export class SceneManager {
     this.setTheme(initialTheme);
 
     this.resizeHandler = () => this.onResize();
-    this.pointerMoveHandler = (e) => this.onPointerMove(e);
-    this.pointerDownHandler = (e) => {
-      if (e.button === 0) {
-        this.downPos = { x: e.clientX, y: e.clientY };
+    this.orientationHandler = () => {
+      this.onResize();
+      if (this.orientationTimer !== null) {
+        window.clearTimeout(this.orientationTimer);
       }
+      this.orientationTimer = window.setTimeout(() => {
+        this.orientationTimer = null;
+        this.onResize();
+      }, 120);
     };
+    this.blurHandler = () => {
+      this.activePointers.clear();
+      this.primaryPointerId = null;
+      this.multiTouchActive = false;
+    };
+    this.pointerMoveHandler = (e) => this.onPointerMove(e);
+    this.pointerDownHandler = (e) => this.onPointerDown(e);
     this.pointerUpHandler = (e) => this.onPointerUp(e);
+    this.pointerCancelHandler = (e) => this.onPointerCancel(e);
+    this.contextMenuHandler = (e) => e.preventDefault();
 
     window.addEventListener('resize', this.resizeHandler);
+    window.addEventListener('orientationchange', this.orientationHandler);
+    window.addEventListener('blur', this.blurHandler);
     this.renderer.domElement.addEventListener('pointermove', this.pointerMoveHandler);
     this.renderer.domElement.addEventListener('pointerdown', this.pointerDownHandler);
     this.renderer.domElement.addEventListener('pointerup', this.pointerUpHandler);
-    this.renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.renderer.domElement.addEventListener('pointercancel', this.pointerCancelHandler);
+    this.renderer.domElement.addEventListener('contextmenu', this.contextMenuHandler);
 
     this.lastTime = performance.now();
     this.loop(this.lastTime);
   }
 
+  private getViewportSize(): { width: number; height: number } {
+    const w = this.container.clientWidth || window.innerWidth || 1;
+    const h = this.container.clientHeight || window.innerHeight || 1;
+    return { width: Math.max(1, w), height: Math.max(1, h) };
+  }
+
+  private isPortrait(): boolean {
+    const { width, height } = this.getViewportSize();
+    return width / height < PORTRAIT_ASPECT_THRESHOLD;
+  }
+
+  private getBaseAzimuth(): number {
+    if (this.isPortrait()) {
+      return this.cameraAngle180 ? -Math.PI * 0.5 : Math.PI * 0.5;
+    }
+    return this.cameraAngle180 ? Math.PI : 0;
+  }
+
+  private getBoardPieceYaw(): number {
+    return this.getBaseAzimuth();
+  }
+
+  private syncBoardPiecesYaw(): void {
+    const yaw = this.getBoardPieceYaw();
+    for (const rig of this.pieceRigs.values()) {
+      if (rig.visualState !== 'break') {
+        rig.root.rotation.y = yaw;
+      }
+    }
+  }
+
+  private computeCameraPose(topDown: boolean, azimuthOverride?: number): CameraPose {
+    const { width, height } = this.getViewportSize();
+    const aspect = width / height;
+    const portrait = aspect < PORTRAIT_ASPECT_THRESHOLD;
+
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const tanHalfVFov = Math.tan(vFov * 0.5);
+    const hFov = 2 * Math.atan(tanHalfVFov * aspect);
+    const tanHalfHFov = Math.tan(hFov * 0.5);
+
+    const polar = topDown
+      ? portrait
+        ? 0.14
+        : 0.18
+      : portrait
+      ? THREE.MathUtils.degToRad(36)
+      : THREE.MathUtils.degToRad(48.5);
+    const azimuth = azimuthOverride !== undefined ? azimuthOverride : this.getBaseAzimuth();
+
+    // Reserve safe vertical viewport margins for top & bottom HUD bars
+    const isCompact = width < 900 || height < 540;
+    const topHudPx = portrait ? 62 : height < 520 ? 50 : 64;
+    const bottomHudPx = portrait ? 54 : height < 520 ? 50 : 56;
+    const topFrac = Math.min(0.22, topHudPx / height);
+    const bottomFrac = Math.min(0.22, bottomHudPx / height);
+    const ndcTop = Math.max(0.45, 1 - 2 * topFrac);
+    const ndcBottom = Math.min(-0.45, -1 + 2 * bottomFrac);
+    const hFill = isCompact ? 0.96 : 0.86;
+
+    const targetY = topDown ? 0.15 : 0.2;
+    const target = new THREE.Vector3(0, targetY, 0);
+
+    // Camera orthonormal basis (U points from target toward camera)
+    const sinP = Math.sin(polar);
+    const cosP = Math.cos(polar);
+    const sinA = Math.sin(azimuth);
+    const cosA = Math.cos(azimuth);
+
+    const Ux = sinP * sinA;
+    const Uy = cosP;
+    const Uz = sinP * cosA;
+    const Rx = cosA;
+    const Rz = -sinA;
+    const Vx = -cosP * sinA;
+    const Vy = sinP;
+    const Vz = -cosP * cosA;
+
+    // Frame the full playable board + wooden perimeter margin (~1.12 total) plus piece heads/badges
+    const boardPad = 0.56;
+    const halfX = BOARD_WIDTH * 0.5 + boardPad;
+    const halfZ = BOARD_DEPTH * 0.5 + boardPad;
+    const pieceHalfX = BOARD_WIDTH * 0.5 - 0.25;
+    const pieceHalfZ = BOARD_DEPTH * 0.5 - 0.25;
+    const pieceTopY = topDown ? 0.5 : 2.2;
+
+    let distance = 0;
+    const fitPoint = (wx: number, wy: number, wz: number) => {
+      const px = wx;
+      const py = wy - targetY;
+      const pz = wz;
+      const pDotU = px * Ux + py * Uy + pz * Uz;
+      const xCam = px * Rx + pz * Rz;
+      const yCam = px * Vx + py * Vy + pz * Vz;
+
+      const dH = pDotU + Math.abs(xCam) / (tanHalfHFov * hFill);
+      const dV =
+        yCam >= 0
+          ? pDotU + yCam / (tanHalfVFov * ndcTop)
+          : pDotU + -yCam / (tanHalfVFov * -ndcBottom);
+
+      if (dH > distance) distance = dH;
+      if (dV > distance) distance = dV;
+    };
+
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        fitPoint(sx * halfX, 0.0, sz * halfZ);
+        fitPoint(sx * halfX, 0.35, sz * halfZ);
+        fitPoint(sx * pieceHalfX, pieceTopY, sz * pieceHalfZ);
+      }
+    }
+
+    const pos = new THREE.Vector3(
+      distance * Ux,
+      targetY + distance * Uy,
+      distance * Uz
+    );
+
+    return { pos, target, distance };
+  }
+
+  private updateControlDistanceLimits(framedDist?: number): void {
+    const dist =
+      framedDist ??
+      this.computeCameraPose(this.topDownView || this.displayMode === 'tactical').distance;
+    this.framedDistance = dist;
+    this.controls.minDistance = Math.max(7.0, dist * 0.52);
+    this.controls.maxDistance = Math.max(28, dist * 1.75);
+  }
+
+  private applyCameraGoal(pose: CameraPose, speed = 5.2): void {
+    this.updateControlDistanceLimits(pose.distance);
+    this.camGoalPos = pose.pos;
+    this.camGoalTarget = pose.target;
+    this.camTransitionSpeed = speed;
+    this.savedCamPos = null;
+    this.savedCamTarget = null;
+    this.focusTimer = 0;
+  }
+
   public setOrbitPreview(enabled: boolean): void {
     this.orbitPreview = enabled;
     if (!enabled) {
-      this.resetCamera();
+      if (this.topDownView || this.displayMode === 'tactical') {
+        this.moveToTopDownPose();
+      } else {
+        this.resetCamera();
+      }
     }
   }
 
@@ -181,6 +370,7 @@ export class SceneManager {
     this.pieceRigs.clear();
 
     // Build rigs for all 32 pieces
+    const boardYaw = this.getBoardPieceYaw();
     for (const id of Object.keys(state.pieces)) {
       const piece = state.pieces[id];
       const rig = createPieceRig(piece);
@@ -189,7 +379,7 @@ export class SceneManager {
         const wPos = boardToWorld(piece.pos.row, piece.pos.col, this.currentTheme);
         rig.root.position.copy(wPos);
         rig.setVisualState(piece.revealed ? 'board' : 'hidden');
-        rig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
+        rig.root.rotation.y = boardYaw;
       } else {
         const order = state.capturedOrder[piece.side];
         const idx = Math.max(0, order.indexOf(piece.id));
@@ -290,12 +480,7 @@ export class SceneManager {
     if (this.topDownView) {
       this.moveToTopDownPose();
     } else {
-      const zSign = this.cameraAngle180 ? -1 : 1;
-      this.camGoalPos = new THREE.Vector3(0, 12.2, 13.8 * zSign);
-      this.camGoalTarget = new THREE.Vector3(0, 0.2, 0);
-      this.camTransitionSpeed = 5.2;
-      this.savedCamPos = null;
-      this.focusTimer = 0;
+      this.applyCameraGoal(this.computeCameraPose(false));
     }
     return this.topDownView;
   }
@@ -305,12 +490,7 @@ export class SceneManager {
   }
 
   private moveToTopDownPose(): void {
-    const zSign = this.cameraAngle180 ? -1 : 1;
-    this.camGoalPos = new THREE.Vector3(0, 16.8, 3.1 * zSign);
-    this.camGoalTarget = new THREE.Vector3(0, 0.15, 0);
-    this.camTransitionSpeed = 5.2;
-    this.savedCamPos = null;
-    this.focusTimer = 0;
+    this.applyCameraGoal(this.computeCameraPose(true));
   }
 
   public async animateEvent(
@@ -331,11 +511,27 @@ export class SceneManager {
         this.shakeRemaining = Math.max(this.shakeRemaining, duration);
       },
       focusKeyMoment: (target: THREE.Vector3, duration: number) => {
-        this.savedCamPos = this.camera.position.clone();
-        this.savedCamTarget = this.controls.target.clone();
-        const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+        if (!this.savedCamPos || !this.savedCamTarget) {
+          this.savedCamPos = (this.camGoalPos ?? this.camera.position).clone();
+          this.savedCamTarget = (this.camGoalTarget ?? this.controls.target).clone();
+        }
+        const refPos = this.savedCamPos;
+        const refTarget = this.savedCamTarget;
+        const dir = refPos.clone().sub(refTarget);
+        if (dir.lengthSq() < 1e-4) {
+          dir.set(0, 1, 1);
+        }
+        dir.normalize();
+        const focusDist = Math.max(
+          this.controls.minDistance + 0.6,
+          Math.min(this.framedDistance * 0.66, Math.max(8.6, this.framedDistance * 0.58))
+        );
+        const yLift = Math.min(2.0, focusDist * 0.14);
         this.camGoalTarget = target.clone();
-        this.camGoalPos = target.clone().addScaledVector(dir, 8.6).add(new THREE.Vector3(0, 1.4, 0));
+        this.camGoalPos = target
+          .clone()
+          .addScaledVector(dir, focusDist)
+          .add(new THREE.Vector3(0, yLift, 0));
         this.camTransitionSpeed = 7.5;
         this.focusTimer = duration;
       },
@@ -343,12 +539,12 @@ export class SceneManager {
 
     if (event.move.kind === 'flip') {
       await this.animator.playFlip(actorRig);
-      actorRig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
+      actorRig.root.rotation.y = this.getBoardPieceYaw();
     } else if (event.move.kind === 'move' && event.move.to) {
       const fromPos = boardToWorld(event.move.from.row, event.move.from.col, this.currentTheme);
       const toPos = boardToWorld(event.move.to.row, event.move.to.col, this.currentTheme);
       await this.animator.playMove(actorRig, fromPos, toPos);
-      actorRig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
+      actorRig.root.rotation.y = this.getBoardPieceYaw();
     } else if (event.move.kind === 'capture' && event.move.to && event.capturedPiece) {
       const defRig = this.pieceRigs.get(event.capturedPiece.id);
       if (!defRig) return;
@@ -376,7 +572,7 @@ export class SceneManager {
         fxHooks,
         onImpactSfx
       );
-      actorRig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
+      actorRig.root.rotation.y = this.getBoardPieceYaw();
     }
 
     // Victory celebration cheer for surviving winners!
@@ -404,12 +600,7 @@ export class SceneManager {
 
   public resetCamera(forceAngle?: number): void {
     this.topDownView = false;
-    const zSign = forceAngle !== undefined ? Math.cos(forceAngle) : this.cameraAngle180 ? -1 : 1;
-    this.camGoalPos = new THREE.Vector3(0, 12.2, 13.8 * zSign);
-    this.camGoalTarget = new THREE.Vector3(0, 0.2, 0);
-    this.camTransitionSpeed = 5.2;
-    this.savedCamPos = null;
-    this.focusTimer = 0;
+    this.applyCameraGoal(this.computeCameraPose(false, forceAngle));
   }
 
   public toggleRotate180(): void {
@@ -419,11 +610,7 @@ export class SceneManager {
     } else {
       this.resetCamera();
     }
-    for (const rig of this.pieceRigs.values()) {
-      if (rig.visualState === 'board' || rig.visualState === 'selected') {
-        rig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
-      }
-    }
+    this.syncBoardPiecesYaw();
   }
 
   public setCameraSideIndex(playerIndex: 0 | 1, autoRotate: boolean): void {
@@ -435,11 +622,7 @@ export class SceneManager {
       } else {
         this.resetCamera();
       }
-      for (const rig of this.pieceRigs.values()) {
-        if (rig.visualState === 'board' || rig.visualState === 'selected') {
-          rig.root.rotation.y = this.cameraAngle180 ? Math.PI : 0;
-        }
-      }
+      this.syncBoardPiecesYaw();
     }
   }
 
@@ -479,7 +662,66 @@ export class SceneManager {
     return null;
   }
 
+  private clearHoverState(): void {
+    if (this.lastHoverKey !== '') {
+      this.lastHoverKey = '';
+      this.highlights.setHover(null, this.currentTheme);
+      this.renderer.domElement.style.cursor = 'default';
+      this.callbacks.onTileHover(null);
+    }
+    if (this.hoveredPieceId) {
+      this.pieceRigs.get(this.hoveredPieceId)?.setHovered(false);
+      this.hoveredPieceId = null;
+    }
+  }
+
+  private onPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      this.clearHoverState();
+    } else if (e.button !== 0) {
+      if (this.focusTimer <= 0) {
+        this.camGoalPos = null;
+        this.camGoalTarget = null;
+      }
+      return;
+    }
+
+    // A mouse has only a single pointer; clear stale state if a prior mouseup happened off-canvas
+    if (e.pointerType === 'mouse') {
+      this.activePointers.clear();
+      this.multiTouchActive = false;
+    }
+
+    this.activePointers.add(e.pointerId);
+    if (this.activePointers.size > 1) {
+      this.multiTouchActive = true;
+      this.primaryPointerId = null;
+      if (this.focusTimer <= 0) {
+        this.camGoalPos = null;
+        this.camGoalTarget = null;
+      }
+    } else {
+      this.multiTouchActive = false;
+      this.primaryPointerId = e.pointerId;
+      this.downPos = { x: e.clientX, y: e.clientY };
+    }
+  }
+
   private onPointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      // Allow manual 1-finger drag to seamlessly take over from a finished/ongoing camera lerp
+      if (
+        this.camGoalPos &&
+        this.focusTimer <= 0 &&
+        this.primaryPointerId === e.pointerId &&
+        Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y) > TAP_DRAG_THRESHOLD_PX
+      ) {
+        this.camGoalPos = null;
+        this.camGoalTarget = null;
+      }
+      return;
+    }
+
     const coord = this.pickTile(e.clientX, e.clientY);
     const key = coord ? `${coord.row}_${coord.col}` : '';
     if (key !== this.lastHoverKey) {
@@ -505,21 +747,65 @@ export class SceneManager {
   }
 
   private onPointerUp(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    const wasTracked = this.activePointers.delete(e.pointerId);
+    const wasMultiTouch = this.multiTouchActive;
+    const isPrimary = this.primaryPointerId === e.pointerId;
+
+    if (this.activePointers.size === 0) {
+      this.multiTouchActive = false;
+      this.primaryPointerId = null;
+    } else if (isPrimary) {
+      this.primaryPointerId = null;
+    }
+
+    if (!wasTracked || wasMultiTouch || !isPrimary) return;
+    if (e.pointerType !== 'touch' && e.button !== 0) return;
+
     const dist = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y);
-    if (dist > 8) return; // drag gesture, ignore click
+    if (dist > TAP_DRAG_THRESHOLD_PX) return; // drag gesture, ignore click
+
     const coord = this.pickTile(e.clientX, e.clientY);
     if (coord) {
       this.callbacks.onTileClick(coord);
     }
   }
 
+  private onPointerCancel(e: PointerEvent): void {
+    this.activePointers.delete(e.pointerId);
+    if (this.primaryPointerId === e.pointerId) {
+      this.primaryPointerId = null;
+    }
+    if (this.activePointers.size === 0) {
+      this.multiTouchActive = false;
+    }
+  }
+
   private onResize(): void {
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const { width: w, height: h } = this.getViewportSize();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+
+    const portrait = this.isPortrait();
+    if (portrait !== this.wasPortrait) {
+      this.wasPortrait = portrait;
+      this.syncBoardPiecesYaw();
+    }
+
+    const useTopDown = this.topDownView || this.displayMode === 'tactical';
+    const pose = this.computeCameraPose(useTopDown);
+    this.updateControlDistanceLimits(pose.distance);
+
+    if (!this.orbitPreview) {
+      if (this.focusTimer > 0) {
+        this.savedCamPos = pose.pos.clone();
+        this.savedCamTarget = pose.target.clone();
+      } else {
+        this.camGoalPos = pose.pos;
+        this.camGoalTarget = pose.target;
+        this.camTransitionSpeed = 7.2;
+      }
+    }
   }
 
   private loop = (now: number): void => {
@@ -539,12 +825,15 @@ export class SceneManager {
     this.highlights.update(this.elapsed);
     this.animator.update(dt);
 
-    // Gentle lobby preview orbit
+    // Gentle lobby preview orbit (scaled out gracefully on narrow/portrait viewports)
     if (this.orbitPreview) {
-      const r = 15.8;
+      const aspect = Math.max(0.35, this.camera.aspect);
+      const narrowScale = aspect < 1.15 ? THREE.MathUtils.clamp(1.15 / aspect, 1, 1.65) : 1;
+      const r = 15.8 * narrowScale;
+      const yBase = 10.2 * (1 + (narrowScale - 1) * 0.72);
       this.camera.position.set(
         Math.sin(this.elapsed * 0.16) * r,
-        10.2 + Math.sin(this.elapsed * 0.3) * 0.6,
+        yBase + Math.sin(this.elapsed * 0.3) * 0.6,
         Math.cos(this.elapsed * 0.16) * r
       );
       this.controls.target.set(0, 0.2, 0);
@@ -592,10 +881,18 @@ export class SceneManager {
 
   public dispose(): void {
     if (this.rafId !== null) window.cancelAnimationFrame(this.rafId);
+    if (this.orientationTimer !== null) {
+      window.clearTimeout(this.orientationTimer);
+      this.orientationTimer = null;
+    }
     window.removeEventListener('resize', this.resizeHandler);
+    window.removeEventListener('orientationchange', this.orientationHandler);
+    window.removeEventListener('blur', this.blurHandler);
     this.renderer.domElement.removeEventListener('pointermove', this.pointerMoveHandler);
     this.renderer.domElement.removeEventListener('pointerdown', this.pointerDownHandler);
     this.renderer.domElement.removeEventListener('pointerup', this.pointerUpHandler);
+    this.renderer.domElement.removeEventListener('pointercancel', this.pointerCancelHandler);
+    this.renderer.domElement.removeEventListener('contextmenu', this.contextMenuHandler);
     this.controls.dispose();
     for (const rig of this.pieceRigs.values()) {
       rig.dispose();

@@ -27,6 +27,7 @@ import { PieceDisplayMode } from './three/chibiFactory';
 import { SceneManager } from './three/sceneManager';
 import { GameHUD } from './ui/hud';
 import {
+  ConfirmModal,
   GalleryModal,
   IntroSkitModal,
   LobbyOverlay,
@@ -43,6 +44,7 @@ class App {
   private skit: IntroSkitModal;
   private settlement: SettlementModal;
   private gallery: GalleryModal;
+  private confirm: ConfirmModal;
   private bubbles: SpeechBubbleManager;
 
   private config: MatchConfig = {
@@ -111,6 +113,7 @@ class App {
     this.skit = new IntroSkitModal(uiLayer, () => this.audio.playUiClick());
     this.settlement = new SettlementModal(uiLayer, () => this.audio.playUiClick());
     this.gallery = new GalleryModal(uiLayer, () => this.audio.playUiClick());
+    this.confirm = new ConfirmModal(uiLayer, () => this.audio.playUiClick());
 
     // Unlock Web Audio on first user interaction
     const unlockOnce = () => {
@@ -140,9 +143,15 @@ class App {
           this.toggleTopDownView();
         }
       } else if (e.key === 'Escape') {
-        this.clearSelection();
+        if (this.confirm.isOpen()) {
+          this.confirm.close();
+        } else if (this.hud.hasOpenDrawer()) {
+          this.hud.closeDrawers();
+        } else {
+          this.clearSelection();
+        }
       } else if (e.key === 'Enter' || e.key === ' ') {
-        if (this.skit.isOpen()) {
+        if (!this.confirm.isOpen() && this.skit.isOpen()) {
           e.preventDefault();
           this.skit.advance();
         }
@@ -170,6 +179,7 @@ class App {
     this.selectedCoord = null;
     this.currentPieceMoves = [];
     this.bubbles.clear();
+    this.confirm.close();
     this.settlement.hide();
     this.lobby.hide();
 
@@ -202,6 +212,7 @@ class App {
     this.clearIdleTimer();
     this.clearSelection();
     this.bubbles.clear();
+    this.confirm.close();
     this.skit.finish();
     this.settlement.hide();
     this.hud.hide();
@@ -213,6 +224,7 @@ class App {
     this.selectedCoord = null;
     this.currentPieceMoves = [];
     this.scene.clearHighlights();
+    this.hud.setInspectPiece(null);
   }
 
   private handleTileHover(coord: BoardCoord | null): void {
@@ -236,7 +248,7 @@ class App {
   }
 
   private async handleTileClick(coord: BoardCoord): Promise<void> {
-    if (!this.inMatch || this.isBusy || this.skit.isOpen() || !this.isHumanTurn()) return;
+    if (!this.inMatch || this.isBusy || this.skit.isOpen() || this.confirm.isOpen() || !this.isHumanTurn()) return;
     this.resetIdleTimer();
 
     const clickedId = this.state.board[coord.row][coord.col];
@@ -454,29 +466,46 @@ class App {
 
   private handleDrawOffer(): void {
     if (!this.inMatch || this.isBusy || this.state.winner !== null) return;
-    if (!window.confirm('確定要提出「和平摸魚求和」嗎？')) return;
-    this.state = agreeDraw(this.state);
-    this.clearIdleTimer();
-    this.updateHud();
-    this.audio.playVictoryFanfare();
-    this.settlement.show(this.state, this.config.mode, this.config.difficulty, {
-      onRematch: () => this.startMatch(this.config),
-      onLobby: () => this.returnToLobby(),
+    this.confirm.open({
+      title: '和平摸魚求和',
+      message: '確定要向對手提出「和平摸魚求和」，立即以和局結束本局嗎？',
+      confirmText: '確定求和',
+      cancelText: '繼續奮戰',
+      onConfirm: () => {
+        if (!this.inMatch || this.isBusy || this.state.winner !== null) return;
+        this.state = agreeDraw(this.state);
+        this.clearIdleTimer();
+        this.updateHud();
+        this.audio.playVictoryFanfare();
+        this.settlement.show(this.state, this.config.mode, this.config.difficulty, {
+          onRematch: () => this.startMatch(this.config),
+          onLobby: () => this.returnToLobby(),
+        });
+      },
     });
   }
 
   private handleResign(): void {
     if (!this.inMatch || this.isBusy || this.state.winner !== null) return;
-    if (!window.confirm('確定要甩出辭呈投降嗎？')) return;
-    const resigningSide =
-      this.state.currentTurn ?? this.state.playerSides.p1 ?? 'red';
-    this.state = resignGame(this.state, resigningSide);
-    this.clearIdleTimer();
-    this.updateHud();
-    this.audio.playDefeatFanfare();
-    this.settlement.show(this.state, this.config.mode, this.config.difficulty, {
-      onRematch: () => this.startMatch(this.config),
-      onLobby: () => this.returnToLobby(),
+    this.confirm.open({
+      title: '甩辭呈投降',
+      message: '確定要甩出辭呈提前離職投降嗎？本局將直接判負。',
+      confirmText: '甩辭呈投降',
+      cancelText: '再撐一下',
+      danger: true,
+      onConfirm: () => {
+        if (!this.inMatch || this.isBusy || this.state.winner !== null) return;
+        const resigningSide =
+          this.state.currentTurn ?? this.state.playerSides.p1 ?? 'red';
+        this.state = resignGame(this.state, resigningSide);
+        this.clearIdleTimer();
+        this.updateHud();
+        this.audio.playDefeatFanfare();
+        this.settlement.show(this.state, this.config.mode, this.config.difficulty, {
+          onRematch: () => this.startMatch(this.config),
+          onLobby: () => this.returnToLobby(),
+        });
+      },
     });
   }
 

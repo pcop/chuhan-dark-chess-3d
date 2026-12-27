@@ -398,6 +398,12 @@ export class GalleryModal {
       this.onClickSfx();
       this.close();
     });
+    this.el.onclick = (e) => {
+      if (e.target === this.el) {
+        this.onClickSfx();
+        this.close();
+      }
+    };
     this.el.querySelectorAll('[data-side]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.onClickSfx();
@@ -483,4 +489,80 @@ export class GalleryModal {
     this.viewer?.showCharacter(this.activeSide, this.activeType);
     this.viewer?.setExpression(this.activeExpr);
   }
+}
+
+export interface ConfirmOptions {
+  title: string;
+  message: string;
+  confirmText?: string;
+  cancelText?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
+
+export class ConfirmModal {
+  private el: HTMLDivElement;
+  private onClickSfx: () => void;
+  private activeOnConfirm: (() => void) | null = null;
+
+  constructor(parent: HTMLElement, onClickSfx: () => void) {
+    this.onClickSfx = onClickSfx;
+    this.el = document.createElement('div');
+    this.el.className = 'modal-backdrop hidden';
+    parent.appendChild(this.el);
+
+    this.el.addEventListener('click', (e) => {
+      if (e.target === this.el) {
+        this.onClickSfx();
+        this.close();
+      }
+    });
+  }
+
+  public isOpen(): boolean {
+    return !this.el.classList.contains('hidden');
+  }
+
+  public open(opts: ConfirmOptions): void {
+    this.activeOnConfirm = opts.onConfirm;
+    const confirmClass = opts.danger ? 'btn btn-primary' : 'btn btn-gold';
+    const confirmLabel = opts.confirmText ?? '確定';
+    const cancelLabel = opts.cancelText ?? '取消';
+
+    this.el.innerHTML = `
+      <div class="modal-card confirm-card" role="dialog" aria-modal="true">
+        <h3 class="confirm-title">${escapeOverlayHtml(opts.title)}</h3>
+        <p class="confirm-message">${escapeOverlayHtml(opts.message)}</p>
+        <div class="confirm-actions">
+          <button type="button" class="btn" data-act="cancel">${escapeOverlayHtml(cancelLabel)}</button>
+          <button type="button" class="${confirmClass}" data-act="confirm">${escapeOverlayHtml(confirmLabel)}</button>
+        </div>
+      </div>
+    `;
+
+    this.el.querySelector('[data-act="cancel"]')?.addEventListener('click', () => {
+      this.onClickSfx();
+      this.close();
+    });
+    this.el.querySelector('[data-act="confirm"]')?.addEventListener('click', () => {
+      this.onClickSfx();
+      const cb = this.activeOnConfirm;
+      this.close();
+      cb?.();
+    });
+
+    this.el.classList.remove('hidden');
+  }
+
+  public close(): void {
+    this.activeOnConfirm = null;
+    this.el.classList.add('hidden');
+  }
+}
+
+function escapeOverlayHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }

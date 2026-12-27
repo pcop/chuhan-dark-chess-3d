@@ -38,17 +38,48 @@ const RANK_ORDER: PieceType[] = [
 
 export class GameHUD {
   private root: HTMLDivElement;
-  private topBar: HTMLDivElement;
-  private bottomBar: HTMLDivElement;
+  private topBarDesktop: HTMLDivElement;
+  private topBarMobile: HTMLDivElement;
+  private bottomBarDesktop: HTMLDivElement;
+  private bottomBarMobile: HTMLDivElement;
+  private chainFloating: HTMLDivElement;
   private inspectCard: HTMLDivElement;
   private statsDrawer: HTMLDivElement;
   private audioPopover: HTMLDivElement;
+  private moreBackdrop: HTMLDivElement;
+  private moreSheet: HTMLDivElement;
   private hintStrip: HTMLDivElement;
 
   private audio: AudioEngine;
   private cb: HudCallbacks;
   private statsOpen = false;
   private audioOpen = false;
+  private moreOpen = false;
+
+  // Cached latest state for smooth local UI toggles without losing context
+  private lastState: GameState | null = null;
+  private lastMode: GameMode = 'pve';
+  private lastDifficulty: AIDifficulty = 'normal';
+  private lastTheme: TerrainTheme = 'valley';
+  private lastRules: RuleConfig | null = null;
+  private lastAiThinking = false;
+  private lastDisplayMode: PieceDisplayMode = 'badge';
+  private lastTopDown = false;
+
+  // Persistent audio controls (desktop popover + mobile More sheet) so dragging never loses focus
+  private desktopBgmSlider!: HTMLInputElement;
+  private desktopBgmVal!: HTMLSpanElement;
+  private desktopSfxSlider!: HTMLInputElement;
+  private desktopSfxVal!: HTMLSpanElement;
+  private desktopMuteBtn!: HTMLButtonElement;
+
+  private mobileBgmSlider!: HTMLInputElement;
+  private mobileBgmVal!: HTMLSpanElement;
+  private mobileSfxSlider!: HTMLInputElement;
+  private mobileSfxVal!: HTMLSpanElement;
+  private mobileMuteBtn!: HTMLButtonElement;
+  private moreDrawBtn!: HTMLButtonElement;
+  private moreResignBtn!: HTMLButtonElement;
 
   constructor(parent: HTMLElement, audio: AudioEngine, cb: HudCallbacks) {
     this.audio = audio;
@@ -58,9 +89,13 @@ export class GameHUD {
     this.root.className = 'hidden';
     parent.appendChild(this.root);
 
-    this.topBar = document.createElement('div');
-    this.topBar.className = 'hud-top';
-    this.root.appendChild(this.topBar);
+    this.topBarDesktop = document.createElement('div');
+    this.topBarDesktop.className = 'hud-top hud-top-desktop';
+    this.root.appendChild(this.topBarDesktop);
+
+    this.topBarMobile = document.createElement('div');
+    this.topBarMobile.className = 'hud-top-mobile';
+    this.root.appendChild(this.topBarMobile);
 
     this.statsDrawer = document.createElement('div');
     this.statsDrawer.className = 'stats-drawer hidden';
@@ -69,6 +104,7 @@ export class GameHUD {
     this.audioPopover = document.createElement('div');
     this.audioPopover.className = 'audio-popover hidden';
     this.root.appendChild(this.audioPopover);
+    this.initAudioPopover();
 
     this.inspectCard = document.createElement('div');
     this.inspectCard.className = 'inspect-card hidden';
@@ -79,9 +115,32 @@ export class GameHUD {
     this.hintStrip.textContent = '左鍵選棋・右鍵旋轉・滾輪縮放・V 切棋字模式・T 切俯視・R 回正';
     this.root.appendChild(this.hintStrip);
 
-    this.bottomBar = document.createElement('div');
-    this.bottomBar.className = 'hud-bottom';
-    this.root.appendChild(this.bottomBar);
+    this.chainFloating = document.createElement('div');
+    this.chainFloating.className = 'chain-floating hidden';
+    this.chainFloating.innerHTML = `<button type="button" class="btn btn-pulse chain-float-btn" data-act="endChain">結束連吃</button>`;
+    this.chainFloating.querySelector('[data-act="endChain"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.cb.onEndChain();
+    });
+    this.root.appendChild(this.chainFloating);
+
+    this.bottomBarDesktop = document.createElement('div');
+    this.bottomBarDesktop.className = 'hud-bottom hud-bottom-desktop';
+    this.root.appendChild(this.bottomBarDesktop);
+
+    this.bottomBarMobile = document.createElement('div');
+    this.bottomBarMobile.className = 'hud-bottom-mobile';
+    this.root.appendChild(this.bottomBarMobile);
+
+    this.moreBackdrop = document.createElement('div');
+    this.moreBackdrop.className = 'more-sheet-backdrop';
+    this.moreSheet = document.createElement('div');
+    this.moreSheet.className = 'more-sheet';
+    this.moreBackdrop.appendChild(this.moreSheet);
+    this.root.appendChild(this.moreBackdrop);
+    this.initMoreSheet();
+
+    this.syncAudioControls();
   }
 
   public show(): void {
@@ -90,48 +149,84 @@ export class GameHUD {
 
   public hide(): void {
     this.root.classList.add('hidden');
+    this.closeDrawers();
+    this.inspectCard.classList.add('hidden');
+    this.chainFloating.classList.add('hidden');
+  }
+
+  public hasOpenDrawer(): boolean {
+    return this.statsOpen || this.audioOpen || this.moreOpen;
+  }
+
+  public closeDrawers(): void {
+    const changed = this.statsOpen || this.audioOpen || this.moreOpen;
     this.statsOpen = false;
     this.audioOpen = false;
+    this.moreOpen = false;
     this.statsDrawer.classList.add('hidden');
     this.audioPopover.classList.add('hidden');
-    this.inspectCard.classList.add('hidden');
+    this.moreBackdrop.classList.remove('open');
+    if (changed && this.lastState && this.lastRules) {
+      this.refreshCurrentView();
+    }
   }
 
   public update(
     state: GameState,
     mode: GameMode,
-    _difficulty: AIDifficulty,
+    difficulty: AIDifficulty,
     theme: TerrainTheme,
     rules: RuleConfig,
     isAiThinking: boolean,
     displayMode: PieceDisplayMode = 'badge',
     isTopDown = false
   ): void {
+    this.lastState = state;
+    this.lastMode = mode;
+    this.lastDifficulty = difficulty;
+    this.lastTheme = theme;
+    this.lastRules = rules;
+    this.lastAiThinking = isAiThinking;
+    this.lastDisplayMode = displayMode;
+    this.lastTopDown = isTopDown;
+
     const tMeta = TERRAIN_META[theme];
     const audioSettings = this.audio.getSettings();
 
     let turnLabel = '首翻定色（任選暗棋）';
+    let compactTurnLabel = '首翻定色';
     let dotClass = '';
     if (state.winner) {
       turnLabel = state.winner === 'draw' ? '本局和局' : `${COMPANY_NAMES[state.winner]} 獲勝`;
+      compactTurnLabel = state.winner === 'draw' ? '和局' : state.winner === 'red' ? '紅勝' : '黑勝';
       dotClass = state.winner === 'draw' ? '' : state.winner;
     } else if (state.currentTurn) {
       dotClass = state.currentTurn;
       const comp = COMPANY_NAMES[state.currentTurn];
+      const sideChar = state.currentTurn === 'red' ? '紅' : '黑';
       if (isAiThinking) {
         turnLabel = `AI 思考中 (${comp})`;
+        compactTurnLabel = 'AI思考';
       } else if (state.chainPieceId) {
         turnLabel = `${comp} 連吃回合！`;
+        compactTurnLabel = '連吃中!';
       } else {
         const pTag = mode === 'pvp' ? `P${state.currentPlayerIndex + 1} ` : state.currentPlayerIndex === 0 ? '你方 ' : '對手 ';
         turnLabel = `${pTag}${comp} 回合`;
+        compactTurnLabel =
+          mode === 'pvp'
+            ? `P${state.currentPlayerIndex + 1}${sideChar}`
+            : state.currentPlayerIndex === 0
+            ? `我方${sideChar}`
+            : `對手${sideChar}`;
       }
     }
 
     const redLeft = Object.values(state.pieces).filter((p) => p.alive && p.side === 'red').length;
     const blackLeft = Object.values(state.pieces).filter((p) => p.alive && p.side === 'black').length;
 
-    this.topBar.innerHTML = `
+    // Desktop two-pill top bar
+    this.topBarDesktop.innerHTML = `
       <div class="hud-pill">
         <span class="turn-dot ${dotClass}"></span>
         <strong>${turnLabel}</strong>
@@ -151,16 +246,29 @@ export class GameHUD {
       </div>
     `;
 
-    this.topBar.querySelector('[data-act="mute"]')?.addEventListener('click', () => {
-      this.audio.toggleMute();
-      this.audio.playUiClick();
-      this.update(state, mode, _difficulty, theme, rules, isAiThinking, displayMode, isTopDown);
+    this.topBarDesktop.querySelector('[data-act="mute"]')?.addEventListener('click', () => {
+      this.handleToggleMute();
     });
-    this.topBar.querySelector('[data-act="audio"]')?.addEventListener('click', () => {
+    this.topBarDesktop.querySelector('[data-act="audio"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
-      this.audioOpen = !this.audioOpen;
-      this.audioPopover.classList.toggle('hidden', !this.audioOpen);
-      if (this.audioOpen) this.renderAudioPopover();
+      this.toggleAudioPopover();
+    });
+
+    // Mobile single-row compact top bar (<= 44px)
+    this.topBarMobile.innerHTML = `
+      <div class="hud-m-turn">
+        <span class="turn-dot ${dotClass}"></span>
+        <span class="hud-m-label">${compactTurnLabel}</span>
+      </div>
+      <div class="hud-m-meta">
+        <span class="hud-m-counts"><span class="red-txt">紅${redLeft}</span><span class="hud-sep">·</span><span class="black-txt">黑${blackLeft}</span></span>
+        <span class="hud-m-round">R${state.turnNumber}</span>
+        <button type="button" class="btn hud-m-mute" data-act="mute" aria-label="靜音切換">${audioSettings.muted ? '🔇' : '🔊'}</button>
+      </div>
+    `;
+
+    this.topBarMobile.querySelector('[data-act="mute"]')?.addEventListener('click', () => {
+      this.handleToggleMute();
     });
 
     const canUndo =
@@ -169,6 +277,10 @@ export class GameHUD {
       (mode === 'pve' || rules.allowPvpUndo) &&
       !isAiThinking;
 
+    const showEndChain = Boolean(state.chainPieceId && !state.winner && !isAiThinking);
+    this.chainFloating.classList.toggle('hidden', !showEndChain);
+    this.inspectCard.classList.toggle('has-chain-btn', showEndChain);
+
     const modeLabel =
       displayMode === 'badge'
         ? '棋字：頭頂棋徽'
@@ -176,15 +288,19 @@ export class GameHUD {
         ? '棋字：戰術棋盤'
         : '棋字：純3D賞玩';
 
-    this.bottomBar.innerHTML = `
+    const modeShort =
+      displayMode === 'badge' ? '徽' : displayMode === 'tactical' ? '盤' : '純';
+
+    // Desktop full bottom bar
+    this.bottomBarDesktop.innerHTML = `
       ${
-        state.chainPieceId && !state.winner && !isAiThinking
+        showEndChain
           ? `<button type="button" class="btn btn-pulse" data-act="endChain">結束連吃</button>`
           : ''
       }
       <button type="button" class="btn ${displayMode === 'tactical' ? 'btn-gold' : ''}" data-act="displayMode">${modeLabel}</button>
       <button type="button" class="btn ${isTopDown ? 'btn-gold' : ''}" data-act="topDown">俯視視角</button>
-      <button type="button" class="btn" data-act="stats">${this.statsOpen ? '隱藏戰損' : '階級與戰損'}</button>
+      <button type="button" class="btn ${this.statsOpen ? 'btn-active' : ''}" data-act="stats">${this.statsOpen ? '隱藏戰損' : '階級與戰損'}</button>
       <button type="button" class="btn" data-act="resetCam">回正視角</button>
       <button type="button" class="btn" data-act="rot180">旋轉 180°</button>
       <button type="button" class="btn" data-act="undo" ${canUndo ? '' : 'disabled'}>悔棋</button>
@@ -193,51 +309,98 @@ export class GameHUD {
       <button type="button" class="btn" data-act="lobby">回選單</button>
     `;
 
-    this.bottomBar.querySelector('[data-act="endChain"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="endChain"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onEndChain();
     });
-    this.bottomBar.querySelector('[data-act="displayMode"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="displayMode"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onCycleDisplayMode();
     });
-    this.bottomBar.querySelector('[data-act="topDown"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="topDown"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onToggleTopDown();
     });
-    this.bottomBar.querySelector('[data-act="stats"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="stats"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
-      this.statsOpen = !this.statsOpen;
-      this.statsDrawer.classList.toggle('hidden', !this.statsOpen);
-      this.update(state, mode, _difficulty, theme, rules, isAiThinking, displayMode, isTopDown);
+      this.toggleStatsDrawer();
     });
-    this.bottomBar.querySelector('[data-act="resetCam"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="resetCam"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onResetCamera();
     });
-    this.bottomBar.querySelector('[data-act="rot180"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="rot180"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onRotate180();
     });
-    this.bottomBar.querySelector('[data-act="undo"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="undo"]')?.addEventListener('click', () => {
       this.cb.onUndo();
     });
-    this.bottomBar.querySelector('[data-act="draw"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="draw"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onDrawOffer();
     });
-    this.bottomBar.querySelector('[data-act="resign"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="resign"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onResign();
     });
-    this.bottomBar.querySelector('[data-act="lobby"]')?.addEventListener('click', () => {
+    this.bottomBarDesktop.querySelector('[data-act="lobby"]')?.addEventListener('click', () => {
       this.cb.onClickSfx();
       this.cb.onReturnLobby();
     });
 
+    // Mobile fixed 5-button single-row bottom toolbar
+    this.bottomBarMobile.innerHTML = `
+      <button type="button" class="btn m-tool-btn" data-act="undo" ${canUndo ? '' : 'disabled'}>
+        <span class="m-tool-icon">↩</span>
+        <span class="m-tool-label">悔棋</span>
+      </button>
+      <button type="button" class="btn m-tool-btn ${this.statsOpen ? 'btn-active' : ''}" data-act="stats">
+        <span class="m-tool-icon">⚔</span>
+        <span class="m-tool-label">戰損</span>
+      </button>
+      <button type="button" class="btn m-tool-btn ${displayMode === 'tactical' ? 'btn-gold' : ''}" data-act="displayMode">
+        <span class="m-tool-icon">字<span class="m-mode-badge">${modeShort}</span></span>
+        <span class="m-tool-label">棋字</span>
+      </button>
+      <button type="button" class="btn m-tool-btn ${isTopDown ? 'btn-gold' : ''}" data-act="topDown">
+        <span class="m-tool-icon">◎</span>
+        <span class="m-tool-label">俯視</span>
+      </button>
+      <button type="button" class="btn m-tool-btn ${this.moreOpen ? 'btn-active' : ''}" data-act="more">
+        <span class="m-tool-icon">☰</span>
+        <span class="m-tool-label">更多</span>
+      </button>
+    `;
+
+    this.bottomBarMobile.querySelector('[data-act="undo"]')?.addEventListener('click', () => {
+      this.cb.onUndo();
+    });
+    this.bottomBarMobile.querySelector('[data-act="stats"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.toggleStatsDrawer();
+    });
+    this.bottomBarMobile.querySelector('[data-act="displayMode"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.cb.onCycleDisplayMode();
+    });
+    this.bottomBarMobile.querySelector('[data-act="topDown"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.cb.onToggleTopDown();
+    });
+    this.bottomBarMobile.querySelector('[data-act="more"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.toggleMoreSheet();
+    });
+
+    // Update persistent More sheet button disabled states
+    this.moreDrawBtn.disabled = Boolean(state.winner);
+    this.moreResignBtn.disabled = Boolean(state.winner);
+
     if (this.statsOpen) {
-      this.renderStatsDrawer(state);
+      this.renderStatsDrawer(state, theme);
     }
+    this.syncAudioControls();
   }
 
   public setInspectPiece(piece: Piece | null): void {
@@ -246,53 +409,264 @@ export class GameHUD {
       return;
     }
     const prof = getCharacterProfile(piece.side, piece.type);
-    this.inspectCard.className = `inspect-card ${piece.side}`;
+    const hasChain = !this.chainFloating.classList.contains('hidden');
+    this.inspectCard.className = `inspect-card ${piece.side}${hasChain ? ' has-chain-btn' : ''}`;
     this.inspectCard.innerHTML = `
-      <div class="inspect-title">
-        <span>${prof.char} ${prof.name}</span>
-        <span style="font-size:11px;color:#f2c14e;">階級 ${prof.rank}</span>
+      <div class="inspect-desktop">
+        <div class="inspect-title">
+          <span>${prof.char} ${prof.name}</span>
+          <span style="font-size:11px;color:#f2c14e;">階級 ${prof.rank}</span>
+        </div>
+        <div class="inspect-sub">${prof.company} · ${prof.title}</div>
+        <div class="inspect-quote">${prof.catchphrase}</div>
       </div>
-      <div class="inspect-sub">${prof.company} · ${prof.title}</div>
-      <div class="inspect-quote">${prof.catchphrase}</div>
+      <div class="inspect-mobile">
+        <span class="inspect-m-head">${prof.char} ${prof.name}</span>
+        <span class="inspect-m-lv">Lv.${prof.rank}</span>
+        <span class="inspect-m-sep">｜</span>
+        <span class="inspect-m-quote">${prof.catchphrase}</span>
+      </div>
     `;
   }
 
-  private renderAudioPopover(): void {
-    const s = this.audio.getSettings();
+  private refreshCurrentView(): void {
+    if (!this.lastState || !this.lastRules) return;
+    this.update(
+      this.lastState,
+      this.lastMode,
+      this.lastDifficulty,
+      this.lastTheme,
+      this.lastRules,
+      this.lastAiThinking,
+      this.lastDisplayMode,
+      this.lastTopDown
+    );
+  }
+
+  private handleToggleMute(): void {
+    this.audio.toggleMute();
+    this.audio.playUiClick();
+    this.syncAudioControls();
+    const muted = this.audio.getSettings().muted;
+    const icon = muted ? '🔇' : '🔊';
+    const dMute = this.topBarDesktop.querySelector('[data-act="mute"]');
+    if (dMute) dMute.textContent = icon;
+    const mMute = this.topBarMobile.querySelector('[data-act="mute"]');
+    if (mMute) mMute.textContent = icon;
+  }
+
+  private toggleStatsDrawer(): void {
+    this.statsOpen = !this.statsOpen;
+    if (this.statsOpen) {
+      this.moreOpen = false;
+      this.audioOpen = false;
+      this.moreBackdrop.classList.remove('open');
+      this.audioPopover.classList.add('hidden');
+    }
+    this.statsDrawer.classList.toggle('hidden', !this.statsOpen);
+    this.refreshCurrentView();
+  }
+
+  private toggleAudioPopover(): void {
+    this.audioOpen = !this.audioOpen;
+    if (this.audioOpen) {
+      this.statsOpen = false;
+      this.moreOpen = false;
+      this.statsDrawer.classList.add('hidden');
+      this.moreBackdrop.classList.remove('open');
+      this.syncAudioControls();
+    }
+    this.audioPopover.classList.toggle('hidden', !this.audioOpen);
+    this.refreshCurrentView();
+  }
+
+  private toggleMoreSheet(): void {
+    this.moreOpen = !this.moreOpen;
+    if (this.moreOpen) {
+      this.statsOpen = false;
+      this.audioOpen = false;
+      this.statsDrawer.classList.add('hidden');
+      this.audioPopover.classList.add('hidden');
+      this.syncAudioControls();
+    }
+    this.moreBackdrop.classList.toggle('open', this.moreOpen);
+    this.refreshCurrentView();
+  }
+
+  private closeMoreSheet(): void {
+    if (!this.moreOpen) return;
+    this.moreOpen = false;
+    this.moreBackdrop.classList.remove('open');
+    this.refreshCurrentView();
+  }
+
+  private initAudioPopover(): void {
     this.audioPopover.innerHTML = `
       <div style="font-size:13px;font-weight:800;color:#f2c14e;margin-bottom:10px;">音樂與音效設定</div>
       <div class="slider-row">
         <span>背景音樂</span>
-        <input type="range" min="0" max="100" value="${Math.round(s.bgmVolume * 100)}" data-s="bgm" />
-        <span style="width:32px;text-align:right;">${Math.round(s.bgmVolume * 100)}%</span>
+        <input type="range" min="0" max="100" value="50" data-s="bgm" />
+        <span class="slider-pct" data-v="bgm">50%</span>
       </div>
       <div class="slider-row">
         <span>音效 SFX</span>
-        <input type="range" min="0" max="100" value="${Math.round(s.sfxVolume * 100)}" data-s="sfx" />
-        <span style="width:32px;text-align:right;">${Math.round(s.sfxVolume * 100)}%</span>
+        <input type="range" min="0" max="100" value="80" data-s="sfx" />
+        <span class="slider-pct" data-v="sfx">80%</span>
       </div>
       <button type="button" class="btn" style="width:100%;justify-content:center;margin-top:4px;" data-s="mute">
-        ${s.muted ? '解除靜音 🔊' : '一鍵靜音 🔇'}
+        一鍵靜音 🔇
       </button>
     `;
 
-    this.audioPopover.querySelector('[data-s="bgm"]')?.addEventListener('input', (e) => {
-      const val = Number((e.target as HTMLInputElement).value);
+    this.desktopBgmSlider = this.audioPopover.querySelector('[data-s="bgm"]') as HTMLInputElement;
+    this.desktopBgmVal = this.audioPopover.querySelector('[data-v="bgm"]') as HTMLSpanElement;
+    this.desktopSfxSlider = this.audioPopover.querySelector('[data-s="sfx"]') as HTMLInputElement;
+    this.desktopSfxVal = this.audioPopover.querySelector('[data-v="sfx"]') as HTMLSpanElement;
+    this.desktopMuteBtn = this.audioPopover.querySelector('[data-s="mute"]') as HTMLButtonElement;
+
+    this.desktopBgmSlider.addEventListener('input', () => {
+      const val = Number(this.desktopBgmSlider.value);
       this.audio.setBgmVolume(val / 100);
-      this.renderAudioPopover();
+      this.syncAudioControls(this.desktopBgmSlider);
     });
-    this.audioPopover.querySelector('[data-s="sfx"]')?.addEventListener('input', (e) => {
-      const val = Number((e.target as HTMLInputElement).value);
+    this.desktopSfxSlider.addEventListener('input', () => {
+      const val = Number(this.desktopSfxSlider.value);
       this.audio.setSfxVolume(val / 100);
-      this.renderAudioPopover();
+      this.syncAudioControls(this.desktopSfxSlider);
     });
-    this.audioPopover.querySelector('[data-s="mute"]')?.addEventListener('click', () => {
-      this.audio.toggleMute();
-      this.renderAudioPopover();
+    this.desktopMuteBtn.addEventListener('click', () => {
+      this.handleToggleMute();
     });
   }
 
-  private renderStatsDrawer(state: GameState): void {
+  private initMoreSheet(): void {
+    this.moreSheet.innerHTML = `
+      <div class="more-sheet-handle"></div>
+      <div class="more-sheet-header">
+        <span class="more-sheet-title">更多功能</span>
+        <button type="button" class="btn more-close-btn" data-act="close" aria-label="關閉">✕</button>
+      </div>
+      <div class="more-sheet-body">
+        <div class="more-action-grid">
+          <button type="button" class="btn more-btn" data-act="resetCam">回正視角</button>
+          <button type="button" class="btn more-btn" data-act="rot180">旋轉 180°</button>
+        </div>
+
+        <div class="more-audio-box">
+          <div class="more-section-title">音樂與音效</div>
+          <div class="slider-row">
+            <span>背景音樂</span>
+            <input type="range" min="0" max="100" value="50" data-s="bgm" />
+            <span class="slider-pct" data-v="bgm">50%</span>
+          </div>
+          <div class="slider-row">
+            <span>音效 SFX</span>
+            <input type="range" min="0" max="100" value="80" data-s="sfx" />
+            <span class="slider-pct" data-v="sfx">80%</span>
+          </div>
+          <button type="button" class="btn more-mute-btn" data-s="mute">一鍵靜音 🔇</button>
+        </div>
+
+        <div class="more-action-grid">
+          <button type="button" class="btn more-btn" data-act="draw">和平求和</button>
+          <button type="button" class="btn more-btn more-btn-danger" data-act="resign">甩辭呈投降</button>
+        </div>
+        <button type="button" class="btn more-btn more-btn-full" data-act="lobby">回到大廳</button>
+      </div>
+    `;
+
+    this.mobileBgmSlider = this.moreSheet.querySelector('[data-s="bgm"]') as HTMLInputElement;
+    this.mobileBgmVal = this.moreSheet.querySelector('[data-v="bgm"]') as HTMLSpanElement;
+    this.mobileSfxSlider = this.moreSheet.querySelector('[data-s="sfx"]') as HTMLInputElement;
+    this.mobileSfxVal = this.moreSheet.querySelector('[data-v="sfx"]') as HTMLSpanElement;
+    this.mobileMuteBtn = this.moreSheet.querySelector('[data-s="mute"]') as HTMLButtonElement;
+    this.moreDrawBtn = this.moreSheet.querySelector('[data-act="draw"]') as HTMLButtonElement;
+    this.moreResignBtn = this.moreSheet.querySelector('[data-act="resign"]') as HTMLButtonElement;
+
+    this.moreBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.moreBackdrop) {
+        this.cb.onClickSfx();
+        this.closeMoreSheet();
+      }
+    });
+
+    this.moreSheet.querySelector('[data-act="close"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.closeMoreSheet();
+    });
+    this.moreSheet.querySelector('[data-act="resetCam"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.closeMoreSheet();
+      this.cb.onResetCamera();
+    });
+    this.moreSheet.querySelector('[data-act="rot180"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.closeMoreSheet();
+      this.cb.onRotate180();
+    });
+    this.moreDrawBtn.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.closeMoreSheet();
+      this.cb.onDrawOffer();
+    });
+    this.moreResignBtn.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.closeMoreSheet();
+      this.cb.onResign();
+    });
+    this.moreSheet.querySelector('[data-act="lobby"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.closeMoreSheet();
+      this.cb.onReturnLobby();
+    });
+
+    // Keep More sheet open while dragging sliders or toggling mute
+    this.mobileBgmSlider.addEventListener('input', () => {
+      const val = Number(this.mobileBgmSlider.value);
+      this.audio.setBgmVolume(val / 100);
+      this.syncAudioControls(this.mobileBgmSlider);
+    });
+    this.mobileSfxSlider.addEventListener('input', () => {
+      const val = Number(this.mobileSfxSlider.value);
+      this.audio.setSfxVolume(val / 100);
+      this.syncAudioControls(this.mobileSfxSlider);
+    });
+    this.mobileMuteBtn.addEventListener('click', () => {
+      this.handleToggleMute();
+    });
+  }
+
+  private syncAudioControls(activeInput?: HTMLInputElement): void {
+    const s = this.audio.getSettings();
+    const bgmPct = Math.round(s.bgmVolume * 100);
+    const sfxPct = Math.round(s.sfxVolume * 100);
+    const muteLabel = s.muted ? '解除靜音 🔊' : '一鍵靜音 🔇';
+
+    if (activeInput !== this.desktopBgmSlider) {
+      this.desktopBgmSlider.value = String(bgmPct);
+    }
+    this.desktopBgmVal.textContent = `${bgmPct}%`;
+
+    if (activeInput !== this.desktopSfxSlider) {
+      this.desktopSfxSlider.value = String(sfxPct);
+    }
+    this.desktopSfxVal.textContent = `${sfxPct}%`;
+    this.desktopMuteBtn.textContent = muteLabel;
+
+    if (activeInput !== this.mobileBgmSlider) {
+      this.mobileBgmSlider.value = String(bgmPct);
+    }
+    this.mobileBgmVal.textContent = `${bgmPct}%`;
+
+    if (activeInput !== this.mobileSfxSlider) {
+      this.mobileSfxSlider.value = String(sfxPct);
+    }
+    this.mobileSfxVal.textContent = `${sfxPct}%`;
+    this.mobileMuteBtn.textContent = muteLabel;
+  }
+
+  private renderStatsDrawer(state: GameState, theme: TerrainTheme): void {
+    const tMeta = TERRAIN_META[theme];
     const redStats = getSideStats(state, 'red');
     const blackStats = getSideStats(state, 'black');
     const hiddenTotal = Object.values(state.pieces).filter((p) => p.alive && !p.revealed).length;
@@ -312,8 +686,15 @@ export class GameHUD {
     }).join('');
 
     this.statsDrawer.innerHTML = `
-      <div style="font-size:13px;font-weight:800;color:#f2c14e;margin-bottom:4px;">階級與戰損表（未翻 ${hiddenTotal} 子）</div>
-      <div style="font-size:11px;color:#b7c0cc;margin-bottom:6px;">
+      <div class="stats-header">
+        <div class="stats-title">階級與戰損表（未翻 ${hiddenTotal} 子）</div>
+        <button type="button" class="btn stats-close-btn" data-act="closeStats" aria-label="關閉戰損表">✕</button>
+      </div>
+      <div class="stats-meta-strip">
+        <span>地形：<strong class="gold-txt">${tMeta.name}</strong></span>
+        <span>和平步數：<strong>${state.noProgressMoves}/${FIFTY_MOVE_LIMIT}</strong></span>
+      </div>
+      <div class="stats-rule-note">
         帥/將 &gt; 仕/士 &gt; 相/象 &gt; 俥/車 &gt; 傌/馬 &gt; 炮/包 &gt; 兵/卒｜兵卒剋帥將｜炮隔一子跳吃
       </div>
       <table class="stats-table">
@@ -323,5 +704,12 @@ export class GameHUD {
         <tbody>${rows}</tbody>
       </table>
     `;
+
+    this.statsDrawer.querySelector('[data-act="closeStats"]')?.addEventListener('click', () => {
+      this.cb.onClickSfx();
+      this.statsOpen = false;
+      this.statsDrawer.classList.add('hidden');
+      this.refreshCurrentView();
+    });
   }
 }

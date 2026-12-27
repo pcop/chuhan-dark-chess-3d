@@ -8,7 +8,7 @@ interface BubbleEntry {
 
 /**
  * Displays up to 2 simultaneous comic speech bubbles anchored over 3D chibi heads
- * (or fixed bottom-right corner badge when no piece anchor is available).
+ * (or fixed top-right corner badge when no piece anchor is available).
  */
 export class SpeechBubbleManager {
   private layer: HTMLDivElement;
@@ -63,20 +63,46 @@ export class SpeechBubbleManager {
   }
 
   private positionEntry(entry: BubbleEntry, index: number): void {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isCompact = vw <= 768 || vh <= 520;
+
+    const rect = entry.el.getBoundingClientRect();
+    const bubbleW = rect.width > 0 ? rect.width : isCompact ? Math.min(210, vw * 0.68) : 245;
+    const bubbleH = rect.height > 0 ? rect.height : isCompact ? 62 : 76;
+
+    const edgePad = isCompact ? 10 : 16;
+    const topSafe = isCompact ? 64 : 74;
+    const bottomSafe = isCompact ? 96 : 112;
+
     if (entry.pieceId) {
       const pt = this.projectFn(entry.pieceId);
       if (pt) {
-        const clampedX = Math.max(125, Math.min(window.innerWidth - 125, pt.x));
-        const clampedY = Math.max(96, Math.min(window.innerHeight - 130, pt.y - 26));
+        const halfW = bubbleW / 2;
+        const minX = halfW + edgePad;
+        const maxX = Math.max(minX, vw - halfW - edgePad);
+        const clampedX = Math.max(minX, Math.min(maxX, pt.x));
+
+        // Anchored bubble uses transform: translate(-50%, -100%), so y is its bottom edge
+        const maxY = Math.max(topSafe + 24, vh - bottomSafe);
+        const minY = Math.min(maxY, topSafe + bubbleH);
+        const targetY = pt.y - (isCompact ? 20 : 26);
+        const clampedY = Math.max(minY, Math.min(maxY, targetY));
+
         entry.el.style.left = `${clampedX}px`;
         entry.el.style.top = `${clampedY}px`;
         entry.el.classList.remove('is-corner');
         return;
       }
     }
+
+    // Corner bubble uses transform: none, so top is its top edge
     entry.el.classList.add('is-corner');
     entry.el.style.left = '';
-    entry.el.style.top = `${110 + index * 96}px`;
+    const step = isCompact ? Math.max(66, bubbleH + 8) : 92;
+    const maxTop = Math.max(topSafe, vh - bottomSafe - bubbleH);
+    const cornerTop = Math.min(maxTop, topSafe + index * step);
+    entry.el.style.top = `${cornerTop}px`;
   }
 
   private loop = (): void => {
