@@ -23,6 +23,7 @@ function makeEmptyState(currentTurn: Side = 'black'): GameState {
     Array<string | null>(BOARD_COLS).fill(null)
   );
   return {
+    variant: 'dark',
     board,
     pieces: {},
     currentTurn,
@@ -33,6 +34,8 @@ function makeEmptyState(currentTurn: Side = 'black'): GameState {
     chainPieceId: null,
     chainCount: 0,
     capturedOrder: { red: [], black: [] },
+    inCheckSide: null,
+    lastMove: null,
     winner: null,
     winReason: null,
     history: [],

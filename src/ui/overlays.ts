@@ -10,6 +10,7 @@ import {
   AIDifficulty,
   GameMode,
   GameState,
+  GameVariant,
   PieceType,
   RuleConfig,
   Side,
@@ -19,6 +20,7 @@ import { ExpressionState } from '../three/chibiFactory';
 import { GalleryViewer } from '../three/galleryViewer';
 
 export interface MatchConfig {
+  variant: GameVariant;
   mode: GameMode;
   difficulty: AIDifficulty;
   terrain: TerrainTheme;
@@ -28,6 +30,7 @@ export interface MatchConfig {
 export class LobbyOverlay {
   public readonly el: HTMLDivElement;
   private config: MatchConfig;
+  private onVariantPreview: (variant: GameVariant) => void;
   private onThemePreview: (theme: TerrainTheme) => void;
   private onStart: (cfg: MatchConfig) => void;
   private onOpenGallery: () => void;
@@ -37,6 +40,7 @@ export class LobbyOverlay {
     parent: HTMLElement,
     initial: MatchConfig,
     callbacks: {
+      onVariantPreview: (variant: GameVariant) => void;
       onThemePreview: (theme: TerrainTheme) => void;
       onStart: (cfg: MatchConfig) => void;
       onOpenGallery: () => void;
@@ -45,8 +49,10 @@ export class LobbyOverlay {
   ) {
     this.config = {
       ...initial,
+      variant: initial.variant ?? 'dark',
       rules: { ...initial.rules },
     };
+    this.onVariantPreview = callbacks.onVariantPreview;
     this.onThemePreview = callbacks.onThemePreview;
     this.onStart = callbacks.onStart;
     this.onOpenGallery = callbacks.onOpenGallery;
@@ -68,7 +74,8 @@ export class LobbyOverlay {
   }
 
   private render(): void {
-    const { mode, difficulty, terrain, rules } = this.config;
+    const { variant, mode, difficulty, terrain, rules } = this.config;
+    const isXiangqi = variant === 'xiangqi';
     const aiSection =
       mode === 'pve'
         ? `
@@ -90,17 +97,72 @@ export class LobbyOverlay {
       </div>`
         : '';
 
+    const rulesSection = isXiangqi
+      ? `
+        <div class="lobby-section">
+          <div class="section-label">標準象棋規則與對戰設定</div>
+          <div class="xiangqi-rule-note">
+            紅先行・王不見王・將軍絕殺・60 回合無吃和局
+          </div>
+          <div class="toggle-grid">
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="allowPvpUndo" ${rules.allowPvpUndo ? 'checked' : ''} />
+              <span>PvP 允許悔棋</span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="autoRotatePvpCamera" ${rules.autoRotatePvpCamera ? 'checked' : ''} />
+              <span>PvP 每回合自動旋轉 180°</span>
+            </label>
+          </div>
+        </div>`
+      : `
+        <div class="lobby-section">
+          <div class="section-label">進階規則設定（台灣標準暗棋預設）</div>
+          <div class="toggle-grid">
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="cannonCaptureFaceDown" ${rules.cannonCaptureFaceDown ? 'checked' : ''} />
+              <span>炮可吃暗子（盲炸小心誤殺隊友！）</span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="allowChainCapture" ${rules.allowChainCapture ? 'checked' : ''} />
+              <span>允許連吃（吃子後可續吃）</span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="allowPvpUndo" ${rules.allowPvpUndo ? 'checked' : ''} />
+              <span>PvP 允許悔棋</span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" data-rule="autoRotatePvpCamera" ${rules.autoRotatePvpCamera ? 'checked' : ''} />
+              <span>PvP 每回合自動旋轉 180°</span>
+            </label>
+          </div>
+        </div>`;
+
     this.el.innerHTML = `
       <div class="lobby-panel">
         <div class="lobby-header">
           <div class="lobby-kicker">霸王集團 VS 漢王科技</div>
-          <h1 class="lobby-title">楚漢社畜暗棋 3D</h1>
-          <p class="lobby-sub">翻開暗棋變身 Q 版職場武將・三套擬真地形・爆笑職場吐槽・純 Web Audio 古風配樂</p>
+          <h1 class="lobby-title">楚漢社畜象棋 3D</h1>
+          <p class="lobby-sub">暗棋翻牌變身・標準 9×10 楚河漢界大盤・三套擬真地形・爆笑職場吐槽・純 Web Audio 古風配樂</p>
+        </div>
+
+        <div class="lobby-section">
+          <div class="section-label">棋局玩法（點擊即時切換背景 3D 棋盤）</div>
+          <div class="choice-row choice-row-2">
+            <button type="button" class="choice-card ${variant === 'dark' ? 'active' : ''}" data-variant="dark">
+              <div class="choice-title">暗棋模式 <span class="choice-badge">4×8 翻棋</span></div>
+              <div class="choice-desc">經典半盤暗棋，隨機翻子定陣營、兵剋帥、炮隔山打牛。</div>
+            </button>
+            <button type="button" class="choice-card ${variant === 'xiangqi' ? 'active' : ''}" data-variant="xiangqi">
+              <div class="choice-title">標準象棋 <span class="choice-badge">9×10 大盤</span></div>
+              <div class="choice-desc">正統楚河漢界大盤對弈，九宮格・蹩馬腳・塞象眼・將軍絕殺！</div>
+            </button>
+          </div>
         </div>
 
         <div class="lobby-section">
           <div class="section-label">對戰模式</div>
-          <div class="choice-row">
+          <div class="choice-row choice-row-2">
             <button type="button" class="choice-card ${mode === 'pve' ? 'active' : ''}" data-mode="pve">
               <div class="choice-title">人對電腦 (PvE) <span class="choice-badge">單人</span></div>
               <div class="choice-desc">挑戰三段難度搞笑職場主管 AI，支援免費悔棋。</div>
@@ -131,27 +193,7 @@ export class LobbyOverlay {
           </div>
         </div>
 
-        <div class="lobby-section">
-          <div class="section-label">進階規則設定（台灣標準暗棋預設）</div>
-          <div class="toggle-grid">
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="cannonCaptureFaceDown" ${rules.cannonCaptureFaceDown ? 'checked' : ''} />
-              <span>炮可吃暗子（盲炸小心誤殺隊友！）</span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="allowChainCapture" ${rules.allowChainCapture ? 'checked' : ''} />
-              <span>允許連吃（吃子後可續吃）</span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="allowPvpUndo" ${rules.allowPvpUndo ? 'checked' : ''} />
-              <span>PvP 允許悔棋</span>
-            </label>
-            <label class="toggle-item">
-              <input type="checkbox" data-rule="autoRotatePvpCamera" ${rules.autoRotatePvpCamera ? 'checked' : ''} />
-              <span>PvP 每回合自動旋轉 180°</span>
-            </label>
-          </div>
-        </div>
+        ${rulesSection}
 
         <div class="lobby-actions">
           <button type="button" class="btn btn-gold" data-action="start">開始對局</button>
@@ -159,6 +201,18 @@ export class LobbyOverlay {
         </div>
       </div>
     `;
+
+    this.el.querySelectorAll('[data-variant]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.onClickSfx();
+        const nextVariant = btn.getAttribute('data-variant') as GameVariant;
+        if (this.config.variant !== nextVariant) {
+          this.config.variant = nextVariant;
+          this.onVariantPreview(nextVariant);
+        }
+        this.render();
+      });
+    });
 
     this.el.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {

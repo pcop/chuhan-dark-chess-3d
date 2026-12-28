@@ -20,6 +20,7 @@ import {
   DEFAULT_RULE_CONFIG,
   GameEvent,
   GameState,
+  GameVariant,
   Move,
   TerrainTheme,
 } from './game/types';
@@ -48,6 +49,7 @@ class App {
   private bubbles: SpeechBubbleManager;
 
   private config: MatchConfig = {
+    variant: 'dark',
     mode: 'pve',
     difficulty: 'normal',
     terrain: 'valley',
@@ -75,7 +77,7 @@ class App {
     uiLayer.className = 'ui-layer';
     appEl.appendChild(uiLayer);
 
-    this.state = createInitialState();
+    this.state = createInitialState(undefined, this.config.variant);
 
     this.scene = new SceneManager(canvasHost, this.config.terrain, {
       onTileClick: (coord) => void this.handleTileClick(coord),
@@ -104,6 +106,7 @@ class App {
     });
 
     this.lobby = new LobbyOverlay(uiLayer, this.config, {
+      onVariantPreview: (variant) => this.previewVariant(variant),
       onThemePreview: (theme) => this.previewTheme(theme),
       onStart: (cfg) => this.startMatch(cfg),
       onOpenGallery: () => this.gallery.open(),
@@ -161,15 +164,23 @@ class App {
 
   private previewTheme(theme: TerrainTheme): void {
     this.config.terrain = theme;
-    this.scene.setTheme(theme);
+    this.scene.setTheme(theme, this.config.variant);
     this.scene.repositionForTheme(this.state);
     this.audio.startBgm(theme);
+  }
+
+  private previewVariant(variant: GameVariant): void {
+    this.config.variant = variant;
+    this.state = createInitialState(undefined, variant);
+    this.scene.setTheme(this.config.terrain, variant);
+    this.scene.syncState(this.state);
   }
 
   private startMatch(cfg: MatchConfig): void {
     this.matchSessionId += 1;
     this.config = {
       ...cfg,
+      variant: cfg.variant ?? 'dark',
       rules: { ...cfg.rules },
     };
 
@@ -183,8 +194,8 @@ class App {
     this.settlement.hide();
     this.lobby.hide();
 
-    this.state = createInitialState();
-    this.scene.setTheme(this.config.terrain);
+    this.state = createInitialState(undefined, this.config.variant);
+    this.scene.setTheme(this.config.terrain, this.config.variant);
     this.scene.setOrbitPreview(false);
     this.scene.setCameraSideIndex(0, false);
     this.scene.syncState(this.state);
@@ -197,7 +208,8 @@ class App {
     const skitLines = getIntroSkit(
       this.config.mode,
       this.config.difficulty,
-      this.config.terrain
+      this.config.terrain,
+      this.config.variant
     );
     this.skit.open(skitLines, () => {
       this.resetIdleTimer();
@@ -228,7 +240,7 @@ class App {
   }
 
   private handleTileHover(coord: BoardCoord | null): void {
-    if (!this.inMatch || !coord) {
+    if (!this.inMatch || !coord || !this.state.board[coord.row]) {
       if (!this.selectedCoord) this.hud.setInspectPiece(null);
       return;
     }
@@ -249,6 +261,7 @@ class App {
 
   private async handleTileClick(coord: BoardCoord): Promise<void> {
     if (!this.inMatch || this.isBusy || this.skit.isOpen() || this.confirm.isOpen() || !this.isHumanTurn()) return;
+    if (!this.state.board[coord.row]) return;
     this.resetIdleTimer();
 
     const clickedId = this.state.board[coord.row][coord.col];
@@ -349,6 +362,9 @@ class App {
 
       if (event.wasFirstFlip) {
         this.audio.playClockIn();
+      }
+      if (event.causedCheck && !event.gameOver) {
+        this.audio.playCheckAlert();
       }
 
       this.showEventBanter(event);
@@ -522,7 +538,8 @@ class App {
       side: banter.side,
       text: banter.text,
       pieceId: banter.target === 'actor' ? event.actorPiece.id : null,
-      durationMs: event.isKeyMoment ? 4200 : 3200,
+      durationMs:
+        event.isKeyMoment || event.causedCheck || event.wasCheckmate ? 4200 : 3200,
     });
   }
 

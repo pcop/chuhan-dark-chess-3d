@@ -5,15 +5,17 @@ import {
   BoardCoord,
   GameEvent,
   GameState,
+  GameVariant,
   Move,
   TerrainTheme,
 } from '../game/types';
 import { PieceAnimator } from './animator';
 import {
-  BOARD_DEPTH,
-  BOARD_WIDTH,
   boardToWorld,
+  getBoardWorldSize,
   getBreakAreaSlot,
+  XIANGQI_GRID_DEPTH,
+  XIANGQI_GRID_WIDTH,
 } from './boardLayout';
 import { createPieceRig, PieceDisplayMode, PieceRig } from './chibiFactory';
 import { BoardHighlights } from './highlights';
@@ -32,6 +34,7 @@ interface CameraPose {
 
 const PORTRAIT_ASPECT_THRESHOLD = 0.85;
 const TAP_DRAG_THRESHOLD_PX = 10;
+const XIANGQI_PIECE_SCALE = 0.84;
 
 export class SceneManager {
   private container: HTMLElement;
@@ -45,6 +48,7 @@ export class SceneManager {
 
   private terrainRig: TerrainRig | null = null;
   private currentTheme: TerrainTheme = 'valley';
+  private currentVariant: GameVariant = 'dark';
   private piecesRoot = new THREE.Group();
   private fxRoot = new THREE.Group();
   private highlights = new BoardHighlights();
@@ -90,15 +94,22 @@ export class SceneManager {
   private primaryPointerId: number | null = null;
   private multiTouchActive = false;
 
-  constructor(container: HTMLElement, initialTheme: TerrainTheme, callbacks: SceneCallbacks) {
+  constructor(
+    container: HTMLElement,
+    initialTheme: TerrainTheme,
+    callbacks: SceneCallbacks
+  ) {
     this.container = container;
     this.callbacks = callbacks;
 
     const { width: initW, height: initH } = this.getViewportSize();
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.2, 140);
+    this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.2, 180);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(initW, initH);
     this.renderer.shadowMap.enabled = true;
@@ -147,7 +158,7 @@ export class SceneManager {
     this.scene.add(this.fxRoot);
     this.animator = new PieceAnimator(this.fxRoot);
 
-    this.setTheme(initialTheme);
+    this.setTheme(initialTheme, 'dark');
 
     this.resizeHandler = () => this.onResize();
     this.orientationHandler = () => {
@@ -196,6 +207,11 @@ export class SceneManager {
   }
 
   private getBaseAzimuth(): number {
+    // Standard 9x10 Xiangqi ALWAYS stays vertical (Red bottom +Z, Black top -Z)
+    if (this.currentVariant === 'xiangqi') {
+      return this.cameraAngle180 ? Math.PI : 0;
+    }
+    // Dark chess 8x4 auto-rotates 90° in portrait into a 4x8 vertical board
     if (this.isPortrait()) {
       return this.cameraAngle180 ? -Math.PI * 0.5 : Math.PI * 0.5;
     }
@@ -219,6 +235,7 @@ export class SceneManager {
     const { width, height } = this.getViewportSize();
     const aspect = width / height;
     const portrait = aspect < PORTRAIT_ASPECT_THRESHOLD;
+    const isXiangqi = this.currentVariant === 'xiangqi';
 
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);
     const tanHalfVFov = Math.tan(vFov * 0.5);
@@ -227,25 +244,65 @@ export class SceneManager {
 
     const polar = topDown
       ? portrait
-        ? 0.14
+        ? isXiangqi
+          ? 0.12
+          : 0.14
+        : isXiangqi
+        ? 0.16
         : 0.18
       : portrait
-      ? THREE.MathUtils.degToRad(36)
-      : THREE.MathUtils.degToRad(48.5);
+      ? THREE.MathUtils.degToRad(isXiangqi ? 35 : 36)
+      : THREE.MathUtils.degToRad(isXiangqi ? 46 : 48.5);
     const azimuth = azimuthOverride !== undefined ? azimuthOverride : this.getBaseAzimuth();
 
     // Reserve safe vertical viewport margins for top & bottom HUD bars
     const isCompact = width < 900 || height < 540;
-    const topHudPx = portrait ? 62 : height < 520 ? 50 : 64;
-    const bottomHudPx = portrait ? 54 : height < 520 ? 50 : 56;
-    const topFrac = Math.min(0.22, topHudPx / height);
-    const bottomFrac = Math.min(0.22, bottomHudPx / height);
-    const ndcTop = Math.max(0.45, 1 - 2 * topFrac);
-    const ndcBottom = Math.min(-0.45, -1 + 2 * bottomFrac);
-    const hFill = isCompact ? 0.96 : 0.86;
+    const isShortLandscape = !portrait && height < 520;
+    const topHudPx = portrait
+      ? isXiangqi
+        ? 66
+        : 62
+      : isShortLandscape
+      ? isXiangqi
+        ? 70
+        : 50
+      : isXiangqi
+      ? 72
+      : 66;
+    const bottomHudPx = portrait
+      ? isXiangqi
+        ? 62
+        : 54
+      : isShortLandscape
+      ? isXiangqi
+        ? 68
+        : 50
+      : isXiangqi
+      ? 74
+      : 58;
+    const maxHudFrac = isXiangqi && isShortLandscape ? 0.26 : 0.22;
+    const topFrac = Math.min(maxHudFrac, topHudPx / height);
+    const bottomFrac = Math.min(maxHudFrac, bottomHudPx / height);
+    const ndcTop = Math.max(0.42, 1 - 2 * topFrac);
+    const ndcBottom = Math.min(-0.42, -1 + 2 * bottomFrac);
+    const hFill = isXiangqi
+      ? portrait
+        ? 0.94
+        : isCompact
+        ? 0.92
+        : 0.88
+      : isCompact
+      ? 0.96
+      : 0.86;
 
     const targetY = topDown ? 0.15 : 0.2;
-    const target = new THREE.Vector3(0, targetY, 0);
+    // Slight forward target Z bias on angled Xiangqi view balances perspective foreshortening
+    // so Black's back-rank badges & Red's front board edge sit symmetrically between HUDs
+    const targetZ =
+      isXiangqi && !topDown
+        ? (this.cameraAngle180 ? -1 : 1) * (portrait ? 0.32 : 0.48)
+        : 0;
+    const target = new THREE.Vector3(0, targetY, targetZ);
 
     // Camera orthonormal basis (U points from target toward camera)
     const sinP = Math.sin(polar);
@@ -262,19 +319,19 @@ export class SceneManager {
     const Vy = sinP;
     const Vz = -cosP * cosA;
 
-    // Frame the full playable board + wooden perimeter margin (~1.12 total) plus piece heads/badges
-    const boardPad = 0.56;
-    const halfX = BOARD_WIDTH * 0.5 + boardPad;
-    const halfZ = BOARD_DEPTH * 0.5 + boardPad;
-    const pieceHalfX = BOARD_WIDTH * 0.5 - 0.25;
-    const pieceHalfZ = BOARD_DEPTH * 0.5 - 0.25;
-    const pieceTopY = topDown ? 0.5 : 2.2;
+    const { width: boardW, depth: boardD } = getBoardWorldSize(this.currentVariant);
+    const boardPad = isXiangqi ? 0.36 : 0.56;
+    const halfX = boardW * 0.5 + boardPad;
+    const halfZ = boardD * 0.5 + boardPad;
+    const pieceHalfX = isXiangqi ? XIANGQI_GRID_WIDTH * 0.5 + 0.45 : boardW * 0.5 - 0.25;
+    const pieceHalfZ = isXiangqi ? XIANGQI_GRID_DEPTH * 0.5 + 0.45 : boardD * 0.5 - 0.25;
+    const pieceTopY = topDown ? 0.5 : isXiangqi ? 2.65 : 2.2;
 
     let distance = 0;
     const fitPoint = (wx: number, wy: number, wz: number) => {
-      const px = wx;
-      const py = wy - targetY;
-      const pz = wz;
+      const px = wx - target.x;
+      const py = wy - target.y;
+      const pz = wz - target.z;
       const pDotU = px * Ux + py * Uy + pz * Uz;
       const xCam = px * Rx + pz * Rz;
       const yCam = px * Vx + py * Vy + pz * Vz;
@@ -298,9 +355,9 @@ export class SceneManager {
     }
 
     const pos = new THREE.Vector3(
-      distance * Ux,
-      targetY + distance * Uy,
-      distance * Uz
+      target.x + distance * Ux,
+      target.y + distance * Uy,
+      target.z + distance * Uz
     );
 
     return { pos, target, distance };
@@ -312,7 +369,7 @@ export class SceneManager {
       this.computeCameraPose(this.topDownView || this.displayMode === 'tactical').distance;
     this.framedDistance = dist;
     this.controls.minDistance = Math.max(7.0, dist * 0.52);
-    this.controls.maxDistance = Math.max(28, dist * 1.75);
+    this.controls.maxDistance = Math.min(72, Math.max(28, dist * 1.65));
   }
 
   private applyCameraGoal(pose: CameraPose, speed = 5.2): void {
@@ -323,6 +380,25 @@ export class SceneManager {
     this.savedCamPos = null;
     this.savedCamTarget = null;
     this.focusTimer = 0;
+  }
+
+  private syncCheckHighlight(state: GameState | null): void {
+    if (!state || state.variant !== 'xiangqi' || !state.inCheckSide || state.winner !== null) {
+      this.setCheckSquare(null);
+      return;
+    }
+    for (const piece of Object.values(state.pieces)) {
+      if (
+        piece.side === state.inCheckSide &&
+        piece.type === 'general' &&
+        piece.alive &&
+        piece.pos
+      ) {
+        this.setCheckSquare(piece.pos);
+        return;
+      }
+    }
+    this.setCheckSquare(null);
   }
 
   public setOrbitPreview(enabled: boolean): void {
@@ -336,15 +412,19 @@ export class SceneManager {
     }
   }
 
-  public setTheme(theme: TerrainTheme): void {
+  public setTheme(theme: TerrainTheme, variant?: GameVariant): void {
+    const nextVariant = variant ?? this.currentVariant;
+    const variantChanged = nextVariant !== this.currentVariant;
     this.currentTheme = theme;
+    this.currentVariant = nextVariant;
+
     if (this.terrainRig) {
       this.scene.remove(this.terrainRig.root);
       this.terrainRig.dispose();
       this.terrainRig = null;
     }
 
-    this.terrainRig = buildTerrain(theme);
+    this.terrainRig = buildTerrain(theme, this.currentVariant);
     this.scene.add(this.terrainRig.root);
     this.scene.background = this.terrainRig.skyColor;
     this.scene.fog = new THREE.FogExp2(
@@ -353,13 +433,42 @@ export class SceneManager {
     );
     this.scene.environmentIntensity =
       theme === 'chibi' ? 0.5 : theme === 'snow' ? 0.68 : 0.62;
+
+    if (variantChanged) {
+      const useTopDown = this.topDownView || this.displayMode === 'tactical';
+      const pose = this.computeCameraPose(useTopDown);
+      this.updateControlDistanceLimits(pose.distance);
+      if (!this.orbitPreview) {
+        this.applyCameraGoal(pose, 6.2);
+      }
+      this.syncBoardPiecesYaw();
+    }
+  }
+
+  public setVariant(variant: GameVariant): void {
+    if (variant === this.currentVariant) return;
+    this.setTheme(this.currentTheme, variant);
+  }
+
+  public getVariant(): GameVariant {
+    return this.currentVariant;
+  }
+
+  public setCheckSquare(coord: BoardCoord | null): void {
+    this.highlights.setCheckSquare(coord, this.currentTheme, this.currentVariant);
   }
 
   public syncState(state: GameState): void {
     this.lastGameState = state;
+    if (state.variant !== this.currentVariant) {
+      this.setTheme(this.currentTheme, state.variant);
+    }
+
     this.animator.cancelAll();
     this.highlights.clearTargets();
-    this.highlights.setSelected(null, this.currentTheme);
+    this.highlights.setSelected(null, this.currentTheme, this.currentVariant);
+    this.highlights.setHover(null, this.currentTheme, this.currentVariant);
+    this.lastHoverKey = '';
     this.hoveredPieceId = null;
 
     // Clear existing piece meshes & private materials cleanly
@@ -371,19 +480,31 @@ export class SceneManager {
 
     // Build rigs for all 32 pieces
     const boardYaw = this.getBoardPieceYaw();
+    const pieceScale = this.currentVariant === 'xiangqi' ? XIANGQI_PIECE_SCALE : 1.0;
     for (const id of Object.keys(state.pieces)) {
       const piece = state.pieces[id];
       const rig = createPieceRig(piece);
+      rig.root.scale.setScalar(pieceScale);
       rig.setDisplayMode(this.displayMode);
       if (piece.alive && piece.pos) {
-        const wPos = boardToWorld(piece.pos.row, piece.pos.col, this.currentTheme);
+        const wPos = boardToWorld(
+          piece.pos.row,
+          piece.pos.col,
+          this.currentTheme,
+          this.currentVariant
+        );
         rig.root.position.copy(wPos);
         rig.setVisualState(piece.revealed ? 'board' : 'hidden');
         rig.root.rotation.y = boardYaw;
       } else {
         const order = state.capturedOrder[piece.side];
         const idx = Math.max(0, order.indexOf(piece.id));
-        const bPos = getBreakAreaSlot(piece.side, idx, this.currentTheme);
+        const bPos = getBreakAreaSlot(
+          piece.side,
+          idx,
+          this.currentTheme,
+          this.currentVariant
+        );
         rig.root.position.copy(bPos);
         rig.setVisualState('break');
         rig.root.rotation.y = bPos.x < 0 ? Math.PI * 0.35 : -Math.PI * 0.35;
@@ -391,20 +512,36 @@ export class SceneManager {
       this.piecesRoot.add(rig.root);
       this.pieceRigs.set(piece.id, rig);
     }
+
+    this.syncCheckHighlight(state);
   }
 
   public repositionForTheme(state: GameState): void {
+    if (state.variant !== this.currentVariant) {
+      this.syncState(state);
+      return;
+    }
     for (const id of Object.keys(state.pieces)) {
       const piece = state.pieces[id];
       const rig = this.pieceRigs.get(id);
       if (!rig) continue;
       if (piece.alive && piece.pos) {
-        rig.root.position.copy(boardToWorld(piece.pos.row, piece.pos.col, this.currentTheme));
+        rig.root.position.copy(
+          boardToWorld(
+            piece.pos.row,
+            piece.pos.col,
+            this.currentTheme,
+            this.currentVariant
+          )
+        );
       } else {
         const idx = Math.max(0, state.capturedOrder[piece.side].indexOf(piece.id));
-        rig.root.position.copy(getBreakAreaSlot(piece.side, idx, this.currentTheme));
+        rig.root.position.copy(
+          getBreakAreaSlot(piece.side, idx, this.currentTheme, this.currentVariant)
+        );
       }
     }
+    this.syncCheckHighlight(state);
   }
 
   public setSelection(coord: BoardCoord | null, moves: Move[]): void {
@@ -414,8 +551,8 @@ export class SceneManager {
       rig.setBadgeState('normal');
     }
 
-    this.highlights.setSelected(coord, this.currentTheme);
-    this.highlights.setMoves(moves, this.currentTheme);
+    this.highlights.setSelected(coord, this.currentTheme, this.currentVariant);
+    this.highlights.setMoves(moves, this.currentTheme, this.currentVariant);
 
     if (coord) {
       for (const rig of this.pieceRigs.values()) {
@@ -449,7 +586,7 @@ export class SceneManager {
   }
 
   public clearHighlights(): void {
-    this.highlights.setSelected(null, this.currentTheme);
+    this.highlights.setSelected(null, this.currentTheme, this.currentVariant);
     this.highlights.clearTargets();
     for (const rig of this.pieceRigs.values()) {
       if (rig.visualState === 'selected') rig.setVisualState('board');
@@ -499,8 +636,12 @@ export class SceneManager {
     onImpactSfx: () => void
   ): Promise<void> {
     this.lastGameState = newState;
+    const variant = this.currentVariant;
     const actorRig = this.pieceRigs.get(event.actorPiece.id);
-    if (!actorRig) return;
+    if (!actorRig) {
+      this.syncCheckHighlight(newState);
+      return;
+    }
 
     // Keep piece snapshot synced inside rig
     actorRig.piece = newState.pieces[event.actorPiece.id];
@@ -522,13 +663,31 @@ export class SceneManager {
           dir.set(0, 1, 1);
         }
         dir.normalize();
+        const { width, height } = this.getViewportSize();
+        const isShortCompact = this.currentVariant === 'xiangqi' && height < 520;
+        const blendFactor = isShortCompact
+          ? 0.22
+          : this.currentVariant === 'xiangqi'
+          ? 0.42
+          : width < 900
+          ? 0.65
+          : 1.0;
+        const blendedTarget = refTarget.clone().lerp(target, blendFactor);
+        const zoomRatio = isShortCompact
+          ? 0.88
+          : this.currentVariant === 'xiangqi'
+          ? 0.78
+          : 0.62;
         const focusDist = Math.max(
           this.controls.minDistance + 0.6,
-          Math.min(this.framedDistance * 0.66, Math.max(8.6, this.framedDistance * 0.58))
+          Math.min(
+            this.framedDistance * zoomRatio,
+            Math.max(8.6, this.framedDistance * zoomRatio)
+          )
         );
-        const yLift = Math.min(2.0, focusDist * 0.14);
-        this.camGoalTarget = target.clone();
-        this.camGoalPos = target
+        const yLift = isShortCompact ? 0.6 : Math.min(2.0, focusDist * 0.14);
+        this.camGoalTarget = blendedTarget;
+        this.camGoalPos = blendedTarget
           .clone()
           .addScaledVector(dir, focusDist)
           .add(new THREE.Vector3(0, yLift, 0));
@@ -541,25 +700,61 @@ export class SceneManager {
       await this.animator.playFlip(actorRig);
       actorRig.root.rotation.y = this.getBoardPieceYaw();
     } else if (event.move.kind === 'move' && event.move.to) {
-      const fromPos = boardToWorld(event.move.from.row, event.move.from.col, this.currentTheme);
-      const toPos = boardToWorld(event.move.to.row, event.move.to.col, this.currentTheme);
+      const fromPos = boardToWorld(
+        event.move.from.row,
+        event.move.from.col,
+        this.currentTheme,
+        variant
+      );
+      const toPos = boardToWorld(
+        event.move.to.row,
+        event.move.to.col,
+        this.currentTheme,
+        variant
+      );
       await this.animator.playMove(actorRig, fromPos, toPos);
       actorRig.root.rotation.y = this.getBoardPieceYaw();
+      if (event.causedCheck || event.wasCheckmate) {
+        fxHooks.triggerShake(event.wasCheckmate ? 0.3 : 0.18, 0.24);
+      }
     } else if (event.move.kind === 'capture' && event.move.to && event.capturedPiece) {
       const defRig = this.pieceRigs.get(event.capturedPiece.id);
-      if (!defRig) return;
+      if (!defRig) {
+        this.syncCheckHighlight(newState);
+        return;
+      }
       defRig.piece = newState.pieces[event.capturedPiece.id];
 
-      const fromPos = boardToWorld(event.move.from.row, event.move.from.col, this.currentTheme);
-      const toPos = boardToWorld(event.move.to.row, event.move.to.col, this.currentTheme);
+      const fromPos = boardToWorld(
+        event.move.from.row,
+        event.move.from.col,
+        this.currentTheme,
+        variant
+      );
+      const toPos = boardToWorld(
+        event.move.to.row,
+        event.move.to.col,
+        this.currentTheme,
+        variant
+      );
       const screenPos = event.move.screenPos
-        ? boardToWorld(event.move.screenPos.row, event.move.screenPos.col, this.currentTheme)
+        ? boardToWorld(
+            event.move.screenPos.row,
+            event.move.screenPos.col,
+            this.currentTheme,
+            variant
+          )
         : null;
       const breakIdx = Math.max(
         0,
         newState.capturedOrder[event.capturedPiece.side].indexOf(event.capturedPiece.id)
       );
-      const breakPos = getBreakAreaSlot(event.capturedPiece.side, breakIdx, this.currentTheme);
+      const breakPos = getBreakAreaSlot(
+        event.capturedPiece.side,
+        breakIdx,
+        this.currentTheme,
+        variant
+      );
 
       await this.animator.playCapture(
         actorRig,
@@ -574,6 +769,9 @@ export class SceneManager {
       );
       actorRig.root.rotation.y = this.getBoardPieceYaw();
     }
+
+    // Update pulsing crimson check halo after the move settles
+    this.syncCheckHighlight(newState);
 
     // Victory celebration cheer for surviving winners!
     if (event.gameOver && event.gameOver.winner !== 'draw') {
@@ -665,7 +863,7 @@ export class SceneManager {
   private clearHoverState(): void {
     if (this.lastHoverKey !== '') {
       this.lastHoverKey = '';
-      this.highlights.setHover(null, this.currentTheme);
+      this.highlights.setHover(null, this.currentTheme, this.currentVariant);
       this.renderer.domElement.style.cursor = 'default';
       this.callbacks.onTileHover(null);
     }
@@ -714,7 +912,8 @@ export class SceneManager {
         this.camGoalPos &&
         this.focusTimer <= 0 &&
         this.primaryPointerId === e.pointerId &&
-        Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y) > TAP_DRAG_THRESHOLD_PX
+        Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y) >
+          TAP_DRAG_THRESHOLD_PX
       ) {
         this.camGoalPos = null;
         this.camGoalTarget = null;
@@ -726,12 +925,17 @@ export class SceneManager {
     const key = coord ? `${coord.row}_${coord.col}` : '';
     if (key !== this.lastHoverKey) {
       this.lastHoverKey = key;
-      this.highlights.setHover(coord, this.currentTheme);
+      this.highlights.setHover(coord, this.currentTheme, this.currentVariant);
       this.renderer.domElement.style.cursor = coord ? 'pointer' : 'default';
 
       // Update hovered piece badge magnification / temporary reveal in pure mode
       const nextPieceId =
-        coord && this.lastGameState ? this.lastGameState.board[coord.row][coord.col] : null;
+        coord &&
+        this.lastGameState &&
+        this.lastGameState.board[coord.row] &&
+        this.lastGameState.board[coord.row][coord.col] !== undefined
+          ? this.lastGameState.board[coord.row][coord.col]
+          : null;
       if (nextPieceId !== this.hoveredPieceId) {
         if (this.hoveredPieceId) {
           this.pieceRigs.get(this.hoveredPieceId)?.setHovered(false);
@@ -801,9 +1005,11 @@ export class SceneManager {
         this.savedCamPos = pose.pos.clone();
         this.savedCamTarget = pose.target.clone();
       } else {
-        this.camGoalPos = pose.pos;
-        this.camGoalTarget = pose.target;
-        this.camTransitionSpeed = 7.2;
+        this.camera.position.copy(pose.pos);
+        this.controls.target.copy(pose.target);
+        this.controls.update();
+        this.camGoalPos = null;
+        this.camGoalTarget = null;
       }
     }
   }
@@ -825,12 +1031,15 @@ export class SceneManager {
     this.highlights.update(this.elapsed);
     this.animator.update(dt);
 
-    // Gentle lobby preview orbit (scaled out gracefully on narrow/portrait viewports)
+    // Gentle lobby preview orbit (scaled out gracefully on narrow/portrait viewports & 9x10 board)
     if (this.orbitPreview) {
       const aspect = Math.max(0.35, this.camera.aspect);
-      const narrowScale = aspect < 1.15 ? THREE.MathUtils.clamp(1.15 / aspect, 1, 1.65) : 1;
-      const r = 15.8 * narrowScale;
-      const yBase = 10.2 * (1 + (narrowScale - 1) * 0.72);
+      const isXiangqi = this.currentVariant === 'xiangqi';
+      const maxNarrow = isXiangqi ? 1.85 : 1.65;
+      const narrowScale =
+        aspect < 1.15 ? THREE.MathUtils.clamp(1.15 / aspect, 1, maxNarrow) : 1;
+      const r = (isXiangqi ? 19.2 : 15.8) * narrowScale;
+      const yBase = (isXiangqi ? 12.6 : 10.2) * (1 + (narrowScale - 1) * 0.72);
       this.camera.position.set(
         Math.sin(this.elapsed * 0.16) * r,
         yBase + Math.sin(this.elapsed * 0.3) * 0.6,

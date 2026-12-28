@@ -1,11 +1,23 @@
 import * as THREE from 'three';
-import { BOARD_COLS, BOARD_ROWS, Side, TerrainTheme } from '../game/types';
+import {
+  BOARD_COLS,
+  BOARD_ROWS,
+  GameVariant,
+  Side,
+  TerrainTheme,
+  XIANGQI_COLS,
+  XIANGQI_ROWS,
+} from '../game/types';
 import {
   BOARD_DEPTH,
   BOARD_WIDTH,
+  boardToWorld,
   getTerrainHeight,
   TILE_GAP,
   TILE_SIZE,
+  XIANGQI_BOARD_DEPTH,
+  XIANGQI_BOARD_WIDTH,
+  XIANGQI_TILE_SIZE,
 } from './boardLayout';
 import {
   getBumpTexture,
@@ -13,6 +25,7 @@ import {
   getRiverTexture,
   getSignTexture,
   getTileTexture,
+  getXiangqiBoardTexture,
 } from './textures';
 
 export interface TerrainRig {
@@ -33,11 +46,18 @@ function seededRand(seed: number): () => number {
   };
 }
 
-export function buildTerrain(theme: TerrainTheme): TerrainRig {
+export function buildTerrain(
+  theme: TerrainTheme,
+  variant: GameVariant = 'dark'
+): TerrainRig {
+  const isXiangqi = variant === 'xiangqi';
   const root = new THREE.Group();
-  root.name = `terrain_${theme}`;
+  root.name = `terrain_${theme}_${variant}`;
 
-  const rng = seededRand(theme === 'valley' ? 101 : theme === 'chibi' ? 202 : 303);
+  const rng = seededRand(
+    (theme === 'valley' ? 101 : theme === 'chibi' ? 202 : 303) +
+      (isXiangqi ? 1000 : 0)
+  );
   const riverTex = getRiverTexture(theme);
 
   // Theme colors & atmosphere
@@ -45,7 +65,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
     valley: {
       sky: new THREE.Color('#8ec5e8'),
       fog: new THREE.Color('#b8daf0'),
-      fogDensity: 0.015,
+      fogDensity: isXiangqi ? 0.01 : 0.015,
       hemiSky: 0xdff2ff,
       hemiGround: 0x4d6b34,
       hemiInt: 0.85,
@@ -64,12 +84,12 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
     chibi: {
       sky: new THREE.Color('#2c1614'),
       fog: new THREE.Color('#4d1f18'),
-      fogDensity: 0.02,
+      fogDensity: isXiangqi ? 0.013 : 0.02,
       hemiSky: 0xff9257,
       hemiGround: 0x241212,
-      hemiInt: 0.72,
+      hemiInt: 0.74,
       sunColor: 0xffb17a,
-      sunInt: 1.7,
+      sunInt: 1.72,
       sunPos: [-12, 18, 12] as [number, number, number],
       rockColor: 0x3b2f2f,
       leafColor: 0x4a2924,
@@ -83,7 +103,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
     snow: {
       sky: new THREE.Color('#c2daee'),
       fog: new THREE.Color('#d4e6f5'),
-      fogDensity: 0.018,
+      fogDensity: isXiangqi ? 0.012 : 0.018,
       hemiSky: 0xeaf4ff,
       hemiGround: 0x6f8ea8,
       hemiInt: 0.95,
@@ -102,7 +122,11 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   }[theme];
 
   // Lighting
-  const hemi = new THREE.HemisphereLight(palette.hemiSky, palette.hemiGround, palette.hemiInt);
+  const hemi = new THREE.HemisphereLight(
+    palette.hemiSky,
+    palette.hemiGround,
+    palette.hemiInt
+  );
   root.add(hemi);
 
   const sun = new THREE.DirectionalLight(palette.sunColor, palette.sunInt);
@@ -110,8 +134,8 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 2;
-  sun.shadow.camera.far = 65;
-  const sBounds = 18;
+  sun.shadow.camera.far = 70;
+  const sBounds = isXiangqi ? 20 : 18;
   sun.shadow.camera.left = -sBounds;
   sun.shadow.camera.right = sBounds;
   sun.shadow.camera.top = sBounds;
@@ -130,16 +154,25 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   // Extra lava glow lights for Chibi
   const lavaLights: THREE.PointLight[] = [];
   if (theme === 'chibi') {
-    for (const z of [-6, 0, 6]) {
-      const pl = new THREE.PointLight(0xff5e1a, 4.5, 16, 1.5);
-      pl.position.set(0, 1.2, z);
-      root.add(pl);
-      lavaLights.push(pl);
+    if (isXiangqi) {
+      for (const x of [-10, 0, 10]) {
+        const pl = new THREE.PointLight(0xff5e1a, 4.5, 18, 1.5);
+        pl.position.set(x, 1.35, 0);
+        root.add(pl);
+        lavaLights.push(pl);
+      }
+    } else {
+      for (const z of [-6, 0, 6]) {
+        const pl = new THREE.PointLight(0xff5e1a, 4.5, 16, 1.5);
+        pl.position.set(0, 1.2, z);
+        root.add(pl);
+        lavaLights.push(pl);
+      }
     }
   }
 
   // Sky gradient dome
-  const skyGeo = new THREE.SphereGeometry(72, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(isXiangqi ? 95 : 72, 24, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -184,9 +217,11 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   root.add(skyDome);
 
   // Displaced Terrain Mesh with vertex colors
-  const terrainSizeX = 58;
-  const terrainSizeZ = 48;
-  const groundGeo = new THREE.PlaneGeometry(terrainSizeX, terrainSizeZ, 96, 80);
+  const terrainSizeX = isXiangqi ? 64 : 58;
+  const terrainSizeZ = isXiangqi ? 60 : 48;
+  const segX = isXiangqi ? 104 : 96;
+  const segZ = isXiangqi ? 96 : 80;
+  const groundGeo = new THREE.PlaneGeometry(terrainSizeX, terrainSizeZ, segX, segZ);
   groundGeo.rotateX(-Math.PI / 2);
 
   const posAttr = groundGeo.attributes.position as THREE.BufferAttribute;
@@ -196,11 +231,15 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const z = posAttr.getZ(i);
-    const y = getTerrainHeight(x, z, theme);
+    const y = getTerrainHeight(x, z, theme, variant);
     posAttr.setY(i, y);
 
+    const isRiverBank = isXiangqi
+      ? Math.abs(z) < 1.35 && Math.abs(x) > XIANGQI_BOARD_WIDTH * 0.46
+      : Math.abs(x) < 1.2;
+
     if (theme === 'valley') {
-      if (Math.abs(x) < 1.2) {
+      if (isRiverBank) {
         cTmp.setHex(0x8e7c58); // riverbank sand/soil
       } else if (y > 1.8) {
         cTmp.setHex(0x767c6b); // rocky ridge
@@ -210,7 +249,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
         cTmp.setHex(0x6da150); // meadow
       }
     } else if (theme === 'chibi') {
-      if (Math.abs(x) < 1.25) {
+      if (isRiverBank) {
         cTmp.setHex(0x6e2a14); // heated bank
       } else if (y > 2.2) {
         cTmp.setHex(0x4b3b3b); // basalt peak
@@ -218,7 +257,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
         cTmp.setHex(0x2a2022); // volcanic ash
       }
     } else {
-      if (Math.abs(x) < 1.2) {
+      if (isRiverBank) {
         cTmp.setHex(0x9ab8cf); // frosted edge
       } else if (y > 2.0) {
         cTmp.setHex(0x879cb0); // exposed slate
@@ -245,16 +284,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   groundMesh.receiveShadow = true;
   root.add(groundMesh);
 
-  // Central Chu-Han River Strip (runs along Z at X = 0)
-  const riverGeo = new THREE.PlaneGeometry(1.75, 44, 1, 24);
-  riverGeo.rotateX(-Math.PI / 2);
-  const rPos = riverGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < rPos.count; i++) {
-    const z = rPos.getZ(i);
-    rPos.setY(i, getTerrainHeight(0, z, theme) + (Math.abs(z) < BOARD_DEPTH * 0.52 ? 0.04 : 0.14));
-  }
-  riverGeo.computeVertexNormals();
-
+  // River material shared between variants
   const riverMat = new THREE.MeshStandardMaterial({
     map: riverTex,
     roughness: theme === 'snow' ? 0.18 : 0.35,
@@ -264,119 +294,355 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
     transparent: theme === 'valley' || theme === 'snow',
     opacity: theme === 'valley' ? 0.86 : 0.92,
   });
-  const riverMesh = new THREE.Mesh(riverGeo, riverMat);
-  root.add(riverMesh);
 
-  // Bridges flanking the playable board over the river
-  for (const bz of [-BOARD_DEPTH * 0.5 - 1.25, BOARD_DEPTH * 0.5 + 1.25]) {
-    const bridge = createBridge(theme, palette.breakWood);
-    bridge.position.set(0, getTerrainHeight(0, bz, theme) + 0.18, bz);
-    root.add(bridge);
-  }
-
-  // Board Wooden/Stone Perimeter Frame
-  const frameGroup = new THREE.Group();
-  const frameMat = new THREE.MeshStandardMaterial({
-    color: theme === 'chibi' ? 0x3a2a26 : theme === 'snow' ? 0x7b8f9e : 0x6b5033,
-    roughness: 0.78,
-    metalness: 0.08,
-  });
-  const fThickness = 0.36;
-  const fHeight = 0.24;
-  const fW = BOARD_WIDTH + 0.78;
-  const fD = BOARD_DEPTH + 0.78;
-
-  const northBar = new THREE.Mesh(new THREE.BoxGeometry(fW, fHeight, fThickness), frameMat);
-  northBar.position.set(0, 0.06, -fD * 0.5 + fThickness * 0.5);
-  northBar.receiveShadow = true;
-  northBar.castShadow = true;
-  frameGroup.add(northBar);
-
-  const southBar = new THREE.Mesh(new THREE.BoxGeometry(fW, fHeight, fThickness), frameMat);
-  southBar.position.set(0, 0.06, fD * 0.5 - fThickness * 0.5);
-  southBar.receiveShadow = true;
-  southBar.castShadow = true;
-  frameGroup.add(southBar);
-
-  const westBar = new THREE.Mesh(new THREE.BoxGeometry(fThickness, fHeight, fD), frameMat);
-  westBar.position.set(-fW * 0.5 + fThickness * 0.5, 0.06, 0);
-  westBar.receiveShadow = true;
-  westBar.castShadow = true;
-  frameGroup.add(westBar);
-
-  const eastBar = new THREE.Mesh(new THREE.BoxGeometry(fThickness, fHeight, fD), frameMat);
-  eastBar.position.set(fW * 0.5 - fThickness * 0.5, 0.06, 0);
-  eastBar.receiveShadow = true;
-  eastBar.castShadow = true;
-  frameGroup.add(eastBar);
-  root.add(frameGroup);
-
-  // 32 Beveled Stone Paver Tiles conformed to terrain height
   const tiles: THREE.Mesh[][] = [];
-  const tileGeo = new THREE.BoxGeometry(TILE_SIZE - TILE_GAP, 0.16, TILE_SIZE - TILE_GAP);
-  const matA = new THREE.MeshStandardMaterial({
-    map: getTileTexture(theme, true),
-    roughness: 0.72,
-    metalness: 0.06,
-  });
-  const matB = new THREE.MeshStandardMaterial({
-    map: getTileTexture(theme, false),
-    roughness: 0.72,
-    metalness: 0.06,
-  });
 
-  for (let r = 0; r < BOARD_ROWS; r++) {
-    const rowArr: THREE.Mesh[] = [];
-    for (let c = 0; c < BOARD_COLS; c++) {
-      const x = (c - (BOARD_COLS - 1) * 0.5) * TILE_SIZE;
-      const z = (r - (BOARD_ROWS - 1) * 0.5) * TILE_SIZE;
-      const y = getTerrainHeight(x, z, theme) + 0.08;
-      const tile = new THREE.Mesh(tileGeo, (r + c) % 2 === 0 ? matA : matB);
-      tile.position.set(x, y, z);
-      tile.receiveShadow = true;
-      tile.castShadow = false;
-      tile.userData = { kind: 'tile', row: r, col: c };
-      root.add(tile);
-      rowArr.push(tile);
+  if (isXiangqi) {
+    // === Standard Xiangqi (9x10) Central 3D River along Z = 0 ===
+    const riverGeo = new THREE.PlaneGeometry(1.9, 60, 1, 36);
+    riverGeo.rotateX(-Math.PI / 2);
+    riverGeo.rotateY(Math.PI / 2); // now runs along X at Z = 0, preserving UV bank & flow direction
+    const rPos = riverGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < rPos.count; i++) {
+      const rx = rPos.getX(i);
+      const underBoard = Math.abs(rx) < XIANGQI_BOARD_WIDTH * 0.5;
+      rPos.setY(
+        i,
+        underBoard
+          ? -0.24
+          : getTerrainHeight(rx, 0, theme, 'xiangqi') + 0.17
+      );
     }
-    tiles.push(rowArr);
+    riverGeo.computeVertexNormals();
+    const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+    root.add(riverMesh);
+
+    // Ancient Wooden Bridges flanking left & right edges of the 9x10 board over the z = 0 river
+    for (const bx of [-7.28, 7.28]) {
+      const bridge = createBridge(theme, palette.breakWood);
+      bridge.rotation.y = Math.PI / 2;
+      const by = Math.max(0.05, getTerrainHeight(bx, 0, theme, 'xiangqi') + 0.34);
+      bridge.position.set(bx, by, 0);
+      root.add(bridge);
+    }
+
+    // Sculpted 3D Xiangqi Wooden / Obsidian / Frost Board Pedestal & Tabletop
+    const boardGroup = new THREE.Group();
+    const sideColor =
+      theme === 'chibi' ? 0x30201e : theme === 'snow' ? 0x6f8799 : 0x5e4124;
+    const rimColor =
+      theme === 'chibi' ? 0x452d28 : theme === 'snow' ? 0x8099ad : 0x734e2a;
+    const claspColor =
+      theme === 'chibi' ? 0xf0b84f : theme === 'snow' ? 0xb8dcf2 : 0xd9a84c;
+
+    const slabSideMat = new THREE.MeshStandardMaterial({
+      color: sideColor,
+      roughness: 0.72,
+      metalness: 0.1,
+    });
+    const boardTopMat = new THREE.MeshStandardMaterial({
+      map: getXiangqiBoardTexture(theme),
+      roughness: theme === 'snow' ? 0.52 : 0.64,
+      metalness: theme === 'chibi' ? 0.12 : 0.05,
+    });
+
+    // Main tabletop slab: centered at y = 0, height = 0.36 -> top surface at exact y = +0.18
+    const slabGeo = new THREE.BoxGeometry(
+      XIANGQI_BOARD_WIDTH,
+      0.36,
+      XIANGQI_BOARD_DEPTH
+    );
+    const slabMesh = new THREE.Mesh(slabGeo, [
+      slabSideMat,
+      slabSideMat,
+      boardTopMat,
+      slabSideMat,
+      slabSideMat,
+      slabSideMat,
+    ]);
+    slabMesh.position.set(0, 0, 0);
+    slabMesh.receiveShadow = true;
+    slabMesh.castShadow = true;
+    boardGroup.add(slabMesh);
+
+    // Lower recessed plinth base anchoring the table to the terrain
+    const plinthGeo = new THREE.BoxGeometry(
+      XIANGQI_BOARD_WIDTH - 0.42,
+      0.26,
+      XIANGQI_BOARD_DEPTH - 0.42
+    );
+    const plinthMesh = new THREE.Mesh(plinthGeo, slabSideMat);
+    plinthMesh.position.set(0, -0.25, 0);
+    plinthMesh.receiveShadow = true;
+    plinthMesh.castShadow = true;
+    boardGroup.add(plinthMesh);
+
+    // Carved outer molding rim (stays strictly within ±6.48 in X and ±7.17 in Z)
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: rimColor,
+      roughness: 0.65,
+      metalness: 0.12,
+    });
+    const rimThick = 0.18;
+    const rimH = 0.38;
+    const rimY = 0.015; // top at +0.205, delicate 2.5cm frame lip
+    const outerW = XIANGQI_BOARD_WIDTH + rimThick * 2; // 12.96
+    const outerD = XIANGQI_BOARD_DEPTH + rimThick * 2; // 14.34
+
+    const nRim = new THREE.Mesh(new THREE.BoxGeometry(outerW, rimH, rimThick), rimMat);
+    nRim.position.set(0, rimY, -outerD * 0.5 + rimThick * 0.5);
+    nRim.receiveShadow = true;
+    nRim.castShadow = true;
+    boardGroup.add(nRim);
+
+    const sRim = new THREE.Mesh(new THREE.BoxGeometry(outerW, rimH, rimThick), rimMat);
+    sRim.position.set(0, rimY, outerD * 0.5 - rimThick * 0.5);
+    sRim.receiveShadow = true;
+    sRim.castShadow = true;
+    boardGroup.add(sRim);
+
+    const wRim = new THREE.Mesh(new THREE.BoxGeometry(rimThick, rimH, outerD), rimMat);
+    wRim.position.set(-outerW * 0.5 + rimThick * 0.5, rimY, 0);
+    wRim.receiveShadow = true;
+    wRim.castShadow = true;
+    boardGroup.add(wRim);
+
+    const eRim = new THREE.Mesh(new THREE.BoxGeometry(rimThick, rimH, outerD), rimMat);
+    eRim.position.set(outerW * 0.5 - rimThick * 0.5, rimY, 0);
+    eRim.receiveShadow = true;
+    eRim.castShadow = true;
+    boardGroup.add(eRim);
+
+    // 4 metallic decorative corner clasps
+    const claspMat = new THREE.MeshStandardMaterial({
+      color: claspColor,
+      roughness: 0.32,
+      metalness: 0.65,
+    });
+    const claspGeo = new THREE.BoxGeometry(0.32, 0.41, 0.32);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const clasp = new THREE.Mesh(claspGeo, claspMat);
+        clasp.position.set(
+          sx * (outerW * 0.5 - 0.08),
+          rimY + 0.01,
+          sz * (outerD * 0.5 - 0.08)
+        );
+        clasp.castShadow = true;
+        boardGroup.add(clasp);
+      }
+    }
+
+    root.add(boardGroup);
+
+    // 90 invisible raycastable intersection hit targets (visible: true + opacity: 0!)
+    const hitGeo = new THREE.BoxGeometry(
+      XIANGQI_TILE_SIZE * 0.96,
+      0.06,
+      XIANGQI_TILE_SIZE * 0.96
+    );
+    const hitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+
+    for (let r = 0; r < XIANGQI_ROWS; r++) {
+      const rowArr: THREE.Mesh[] = [];
+      for (let c = 0; c < XIANGQI_COLS; c++) {
+        const wPos = boardToWorld(r, c, theme, 'xiangqi');
+        const tile = new THREE.Mesh(hitGeo, hitMat);
+        tile.position.set(wPos.x, wPos.y + 0.02, wPos.z);
+        tile.receiveShadow = false;
+        tile.castShadow = false;
+        tile.userData = { kind: 'tile', row: r, col: c };
+        root.add(tile);
+        rowArr.push(tile);
+      }
+      tiles.push(rowArr);
+    }
+  } else {
+    // === Original Dark Chess (4x8) Central River, Bridges, Frame & 32 Paver Tiles ===
+    const riverGeo = new THREE.PlaneGeometry(1.75, 44, 1, 24);
+    riverGeo.rotateX(-Math.PI / 2);
+    const rPos = riverGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < rPos.count; i++) {
+      const z = rPos.getZ(i);
+      rPos.setY(
+        i,
+        getTerrainHeight(0, z, theme, 'dark') +
+          (Math.abs(z) < BOARD_DEPTH * 0.52 ? 0.04 : 0.14)
+      );
+    }
+    riverGeo.computeVertexNormals();
+    const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+    root.add(riverMesh);
+
+    // Bridges flanking the playable board over the river
+    for (const bz of [-BOARD_DEPTH * 0.5 - 1.25, BOARD_DEPTH * 0.5 + 1.25]) {
+      const bridge = createBridge(theme, palette.breakWood);
+      bridge.position.set(0, getTerrainHeight(0, bz, theme, 'dark') + 0.18, bz);
+      root.add(bridge);
+    }
+
+    // Board Wooden/Stone Perimeter Frame
+    const frameGroup = new THREE.Group();
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: theme === 'chibi' ? 0x3a2a26 : theme === 'snow' ? 0x7b8f9e : 0x6b5033,
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    const fThickness = 0.36;
+    const fHeight = 0.24;
+    const fW = BOARD_WIDTH + 0.78;
+    const fD = BOARD_DEPTH + 0.78;
+
+    const northBar = new THREE.Mesh(
+      new THREE.BoxGeometry(fW, fHeight, fThickness),
+      frameMat
+    );
+    northBar.position.set(0, 0.06, -fD * 0.5 + fThickness * 0.5);
+    northBar.receiveShadow = true;
+    northBar.castShadow = true;
+    frameGroup.add(northBar);
+
+    const southBar = new THREE.Mesh(
+      new THREE.BoxGeometry(fW, fHeight, fThickness),
+      frameMat
+    );
+    southBar.position.set(0, 0.06, fD * 0.5 - fThickness * 0.5);
+    southBar.receiveShadow = true;
+    southBar.castShadow = true;
+    frameGroup.add(southBar);
+
+    const westBar = new THREE.Mesh(
+      new THREE.BoxGeometry(fThickness, fHeight, fD),
+      frameMat
+    );
+    westBar.position.set(-fW * 0.5 + fThickness * 0.5, 0.06, 0);
+    westBar.receiveShadow = true;
+    westBar.castShadow = true;
+    frameGroup.add(westBar);
+
+    const eastBar = new THREE.Mesh(
+      new THREE.BoxGeometry(fThickness, fHeight, fD),
+      frameMat
+    );
+    eastBar.position.set(fW * 0.5 - fThickness * 0.5, 0.06, 0);
+    eastBar.receiveShadow = true;
+    eastBar.castShadow = true;
+    frameGroup.add(eastBar);
+    root.add(frameGroup);
+
+    // 32 Beveled Stone Paver Tiles conformed to terrain height
+    const tileGeo = new THREE.BoxGeometry(
+      TILE_SIZE - TILE_GAP,
+      0.16,
+      TILE_SIZE - TILE_GAP
+    );
+    const matA = new THREE.MeshStandardMaterial({
+      map: getTileTexture(theme, true),
+      roughness: 0.72,
+      metalness: 0.06,
+    });
+    const matB = new THREE.MeshStandardMaterial({
+      map: getTileTexture(theme, false),
+      roughness: 0.72,
+      metalness: 0.06,
+    });
+
+    for (let r = 0; r < BOARD_ROWS; r++) {
+      const rowArr: THREE.Mesh[] = [];
+      for (let c = 0; c < BOARD_COLS; c++) {
+        const x = (c - (BOARD_COLS - 1) * 0.5) * TILE_SIZE;
+        const z = (r - (BOARD_ROWS - 1) * 0.5) * TILE_SIZE;
+        const y = getTerrainHeight(x, z, theme, 'dark') + 0.08;
+        const tile = new THREE.Mesh(tileGeo, (r + c) % 2 === 0 ? matA : matB);
+        tile.position.set(x, y, z);
+        tile.receiveShadow = true;
+        tile.castShadow = false;
+        tile.userData = { kind: 'tile', row: r, col: c };
+        root.add(tile);
+        rowArr.push(tile);
+      }
+      tiles.push(rowArr);
+    }
   }
 
   // Cozy Off-Duty Break Areas (Left = Red, Right = Black)
-  root.add(createBreakArea('red', theme, palette.breakWood, palette.awningRed));
-  root.add(createBreakArea('black', theme, palette.breakWood, palette.awningBlack));
+  root.add(
+    createBreakArea('red', theme, palette.breakWood, palette.awningRed, variant)
+  );
+  root.add(
+    createBreakArea('black', theme, palette.breakWood, palette.awningBlack, variant)
+  );
 
   // Decorative Environment Props (boulders, trees, war tents, banners)
   const flags: THREE.Mesh[] = [];
-  const propSpots = [
-    // Back scenic ridge
-    ...Array.from({ length: 18 }, (_, i) => {
-      const angle = (i / 17) * Math.PI;
-      const rx = Math.cos(angle) * (13 + rng() * 6);
-      const rz = -Math.sin(angle) * (7.5 + rng() * 5.5) - 2.2;
-      return { x: rx, z: rz };
-    }),
-    // Outer flanks behind break areas
-    { x: -13.2, z: -2.2 },
-    { x: -13.5, z: 2.5 },
-    { x: -12.4, z: 5.8 },
-    { x: 13.2, z: -2.0 },
-    { x: 13.5, z: 2.6 },
-    { x: 12.6, z: 5.6 },
-    { x: -6.5, z: -6.2 },
-    { x: 6.5, z: -6.4 },
-    { x: -3.2, z: -7.1 },
-    { x: 3.4, z: -7.0 },
-  ];
+  const propSpots = isXiangqi
+    ? [
+        // Back scenic ridge pushed well behind Black's back rank (z < -9.2)
+        ...Array.from({ length: 18 }, (_, i) => {
+          const angle = (i / 17) * Math.PI;
+          const rx = Math.cos(angle) * (15.5 + rng() * 6.5);
+          const rz = -Math.sin(angle) * (6.2 + rng() * 5.2) - 9.0;
+          return { x: rx, z: rz };
+        }),
+        // Outer flanks behind break areas (|x| > 12.2, keeping z = 0 river clear)
+        { x: -13.8, z: -4.2 },
+        { x: -14.2, z: -7.5 },
+        { x: -13.6, z: 3.8 },
+        { x: -13.2, z: 7.4 },
+        { x: 13.8, z: -4.0 },
+        { x: 14.2, z: -7.4 },
+        { x: 13.6, z: 3.9 },
+        { x: 13.2, z: 7.2 },
+        { x: -5.2, z: -9.8 },
+        { x: 5.2, z: -9.8 },
+        { x: -1.8, z: -10.8 },
+        { x: 2.0, z: -10.6 },
+      ]
+    : [
+        // Back scenic ridge
+        ...Array.from({ length: 18 }, (_, i) => {
+          const angle = (i / 17) * Math.PI;
+          const rx = Math.cos(angle) * (13 + rng() * 6);
+          const rz = -Math.sin(angle) * (7.5 + rng() * 5.5) - 2.2;
+          return { x: rx, z: rz };
+        }),
+        // Outer flanks behind break areas
+        { x: -13.2, z: -2.2 },
+        { x: -13.5, z: 2.5 },
+        { x: -12.4, z: 5.8 },
+        { x: 13.2, z: -2.0 },
+        { x: 13.5, z: 2.6 },
+        { x: 12.6, z: 5.6 },
+        { x: -6.5, z: -6.2 },
+        { x: 6.5, z: -6.4 },
+        { x: -3.2, z: -7.1 },
+        { x: 3.4, z: -7.0 },
+      ];
 
   for (let i = 0; i < propSpots.length; i++) {
     const { x, z } = propSpots[i];
-    if (Math.abs(x) < 1.8) continue; // keep river clear
-    const y = getTerrainHeight(x, z, theme);
+    if (isXiangqi) {
+      // Keep the z = 0 river channel and playable board / break areas clear
+      if (Math.abs(z) < 2.2) continue;
+      if (Math.abs(x) < 11.6 && Math.abs(z) < 8.7) continue;
+    } else {
+      if (Math.abs(x) < 1.8) continue; // keep river clear
+    }
+
+    const y = getTerrainHeight(x, z, theme, variant);
     const roll = rng();
 
     if (roll < 0.48) {
-      const tree = createTree(theme, palette.leafColor, palette.leafAlt, 0.8 + rng() * 0.7);
+      const tree = createTree(
+        theme,
+        palette.leafColor,
+        palette.leafAlt,
+        0.8 + rng() * 0.7
+      );
       tree.position.set(x, y - 0.05, z);
       tree.rotation.y = rng() * Math.PI * 2;
       root.add(tree);
@@ -395,24 +661,29 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   }
 
   // Two cute War Tents framing the back corners
+  const tentX = isXiangqi ? 8.8 : 7.6;
+  const tentZ = isXiangqi ? -9.6 : -6.2;
+
   const redTent = createTent('red');
-  redTent.position.set(-7.6, getTerrainHeight(-7.6, -6.2, theme), -6.2);
+  redTent.position.set(-tentX, getTerrainHeight(-tentX, tentZ, theme, variant), tentZ);
   redTent.rotation.y = 0.42;
   root.add(redTent);
 
   const blackTent = createTent('black');
-  blackTent.position.set(7.6, getTerrainHeight(7.6, -6.2, theme), -6.2);
+  blackTent.position.set(tentX, getTerrainHeight(tentX, tentZ, theme, variant), tentZ);
   blackTent.rotation.y = -0.42;
   root.add(blackTent);
 
   // Theme Ambient Particle System (leaves/pollen, embers, snowflakes)
   const pCount = theme === 'valley' ? 95 : 150;
+  const pSpanX = isXiangqi ? 32 : 28;
+  const pSpanZ = isXiangqi ? 26 : 18;
   const pPositions = new Float32Array(pCount * 3);
   const pSpeeds = new Float32Array(pCount);
   for (let i = 0; i < pCount; i++) {
-    pPositions[i * 3] = (rng() - 0.5) * 28;
+    pPositions[i * 3] = (rng() - 0.5) * pSpanX;
     pPositions[i * 3 + 1] = rng() * 10 + 0.4;
-    pPositions[i * 3 + 2] = (rng() - 0.5) * 18;
+    pPositions[i * 3 + 2] = (rng() - 0.5) * pSpanZ;
     pSpeeds[i] = 0.5 + rng() * 0.9;
   }
   const pGeo = new THREE.BufferGeometry();
@@ -446,6 +717,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
 
     // Drift particles
     const pos = pGeo.attributes.position as THREE.BufferAttribute;
+    const halfSpanX = pSpanX * 0.5;
     for (let i = 0; i < pCount; i++) {
       let x = pos.getX(i);
       let y = pos.getY(i);
@@ -457,7 +729,7 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
         x += Math.sin(elapsed * 1.8 + i) * dt * 0.35;
         if (y > 10.5) {
           y = 0.2;
-          x = (Math.random() - 0.5) * 26;
+          x = (Math.random() - 0.5) * (pSpanX - 2);
         }
       } else if (theme === 'snow') {
         y -= dt * sp * 1.25;
@@ -465,13 +737,13 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
         z += Math.cos(elapsed * 0.6 + i) * dt * 0.25;
         if (y < 0.1) {
           y = 10.5;
-          x = (Math.random() - 0.5) * 28;
+          x = (Math.random() - 0.5) * pSpanX;
         }
       } else {
         // Gentle golden pollen / drifting breeze
         x += dt * sp * 0.55;
         y += Math.sin(elapsed * 1.4 + i) * dt * 0.28;
-        if (x > 14) x = -14;
+        if (x > halfSpanX) x = -halfSpanX;
       }
 
       pos.setXYZ(i, x, y, z);
@@ -480,13 +752,20 @@ export function buildTerrain(theme: TerrainTheme): TerrainRig {
   }
 
   function dispose(): void {
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
     root.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
+        if (!disposedGeos.has(obj.geometry)) {
+          obj.geometry.dispose();
+          disposedGeos.add(obj.geometry);
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!disposedMats.has(m)) {
+            m.dispose();
+            disposedMats.add(m);
+          }
         }
       }
     });
@@ -509,12 +788,12 @@ function createBridge(theme: TerrainTheme, woodHex: number): THREE.Group {
     color: theme === 'snow' ? 0x9ab0c4 : woodHex,
     roughness: 0.82,
   });
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.14, 1.35), mat);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.14, 1.3), mat);
   deck.castShadow = true;
   deck.receiveShadow = true;
   g.add(deck);
 
-  for (const rz of [-0.62, 0.62]) {
+  for (const rz of [-0.6, 0.6]) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 0.1), mat);
     rail.position.set(0, 0.36, rz);
     g.add(rail);
@@ -531,14 +810,25 @@ function createBreakArea(
   side: Side,
   theme: TerrainTheme,
   woodHex: number,
-  awningHex: number
+  awningHex: number,
+  variant: GameVariant = 'dark'
 ): THREE.Group {
   const g = new THREE.Group();
-  const xCenter = side === 'red' ? -9.25 : 9.25;
-  const yBase = getTerrainHeight(xCenter, 0, theme);
+  const isXiangqi = variant === 'xiangqi';
+  const xCenter = isXiangqi
+    ? side === 'red'
+      ? -9.58
+      : 9.58
+    : side === 'red'
+    ? -9.25
+    : 9.25;
+  const yBase = isXiangqi
+    ? 0.22
+    : getTerrainHeight(xCenter, 0, theme, 'dark');
 
   // Cozy wooden deck platform for captured chibis ("已下班摸魚區")
-  const deckGeo = new THREE.BoxGeometry(3.2, 0.14, 8.2);
+  const deckW = isXiangqi ? 3.0 : 3.2;
+  const deckGeo = new THREE.BoxGeometry(deckW, 0.14, 8.2);
   const deckMat = new THREE.MeshStandardMaterial({
     color: woodHex,
     roughness: 0.85,
@@ -549,8 +839,21 @@ function createBreakArea(
   deck.castShadow = true;
   g.add(deck);
 
+  // Pier stilts in Xiangqi mode so the terrace spans neatly above the z = 0 stream
+  if (isXiangqi) {
+    const stiltGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.9, 8);
+    for (const sx of [-1.2, 1.2]) {
+      for (const sz of [-3.6, -1.3, 1.3, 3.6]) {
+        const stilt = new THREE.Mesh(stiltGeo, deckMat);
+        stilt.position.set(xCenter + sx, yBase - 0.42, sz);
+        stilt.castShadow = true;
+        g.add(stilt);
+      }
+    }
+  }
+
   // Colored rug/mat accent
-  const rugGeo = new THREE.BoxGeometry(2.85, 0.04, 7.6);
+  const rugGeo = new THREE.BoxGeometry(isXiangqi ? 2.68 : 2.85, 0.04, 7.6);
   const rugMat = new THREE.MeshStandardMaterial({
     color: side === 'red' ? 0x8f2d2d : 0x1c596b,
     roughness: 0.92,
@@ -563,7 +866,7 @@ function createBreakArea(
   // Little Signpost facing the camera
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.85 });
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.5, 8), poleMat);
-  pole.position.set(xCenter, yBase + 0.78, -4.3);
+  pole.position.set(xCenter, yBase + 0.78, -4.35);
   pole.castShadow = true;
   g.add(pole);
 
@@ -578,13 +881,15 @@ function createBreakArea(
     roughness: 0.5,
   });
   const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.78, 0.1), signMat);
-  signBoard.position.set(xCenter, yBase + 1.52, -4.3);
+  signBoard.position.set(xCenter, yBase + 1.52, -4.35);
   signBoard.castShadow = true;
   g.add(signBoard);
 
   // Mini parasol awning on outer edge
+  const umbOffset = side === 'red' ? -1.35 : 1.35;
+  const umbZ = isXiangqi ? 3.0 : 2.6;
   const umbPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.3, 8), poleMat);
-  umbPole.position.set(xCenter + (side === 'red' ? -1.4 : 1.4), yBase + 1.15, 2.6);
+  umbPole.position.set(xCenter + umbOffset, yBase + 1.15, umbZ);
   umbPole.castShadow = true;
   g.add(umbPole);
 
@@ -592,7 +897,7 @@ function createBreakArea(
     new THREE.ConeGeometry(1.45, 0.65, 8),
     new THREE.MeshStandardMaterial({ color: awningHex, roughness: 0.65 })
   );
-  canopy.position.set(xCenter + (side === 'red' ? -1.4 : 1.4), yBase + 2.35, 2.6);
+  canopy.position.set(xCenter + umbOffset, yBase + 2.35, umbZ);
   canopy.castShadow = true;
   g.add(canopy);
 

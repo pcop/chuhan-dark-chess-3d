@@ -1,5 +1,17 @@
 import * as THREE from 'three';
-import { PieceType, Side, TerrainTheme } from '../game/types';
+import {
+  PieceType,
+  Side,
+  TerrainTheme,
+  XIANGQI_COLS,
+  XIANGQI_ROWS,
+} from '../game/types';
+import {
+  XIANGQI_BOARD_DEPTH,
+  XIANGQI_BOARD_MARGIN,
+  XIANGQI_BOARD_WIDTH,
+  XIANGQI_TILE_SIZE,
+} from './boardLayout';
 
 export type BadgeState = 'normal' | 'selected' | 'target';
 
@@ -164,6 +176,294 @@ export function getTileTexture(theme: TerrainTheme, alt: boolean): THREE.CanvasT
   const tex = toTexture(c, 1, 1, true);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  cache.set(key, tex);
+  return tex;
+}
+
+export function getXiangqiBoardTexture(theme: TerrainTheme): THREE.CanvasTexture {
+  const key = `xiangqi_board_${theme}`;
+  if (cache.has(key)) return cache.get(key)!;
+
+  const W = 1024;
+  const H = 1152;
+  const [c, ctx] = makeCanvas(W, H);
+
+  // Exact UV-to-canvas coordinate mappers matching BoxGeometry +Y / PlaneGeometry(-PI/2):
+  // u = (wx + boardW/2) / boardW -> cx = u * W
+  // cy = (wz + boardD/2) / boardD * H  (row 0 at top / -Z, row 9 at bottom / +Z)
+  const colX = (col: number) =>
+    ((XIANGQI_BOARD_MARGIN + col * XIANGQI_TILE_SIZE) / XIANGQI_BOARD_WIDTH) * W;
+  const rowY = (row: number) =>
+    ((XIANGQI_BOARD_MARGIN + row * XIANGQI_TILE_SIZE) / XIANGQI_BOARD_DEPTH) * H;
+
+  const style = {
+    valley: {
+      bgCenter: '#ead09d',
+      bgMid: '#dcb87b',
+      bgEdge: '#c59858',
+      grainDark: 'rgba(92, 54, 22, 0.085)',
+      grainLight: 'rgba(255, 244, 214, 0.14)',
+      riverWash: 'rgba(72, 138, 156, 0.12)',
+      riverWave: 'rgba(54, 108, 126, 0.22)',
+      line: '#3a2110',
+      outerBorder: '#4c2b14',
+      accent: 'rgba(135, 62, 24, 0.45)',
+      text: '#38200f',
+      textShadow: 'rgba(255, 242, 212, 0.55)',
+    },
+    chibi: {
+      bgCenter: '#382826',
+      bgMid: '#2a1e1e',
+      bgEdge: '#1c1314',
+      grainDark: 'rgba(10, 6, 8, 0.28)',
+      grainLight: 'rgba(255, 118, 52, 0.07)',
+      riverWash: 'rgba(255, 88, 22, 0.15)',
+      riverWave: 'rgba(255, 148, 56, 0.28)',
+      line: '#eab95c',
+      outerBorder: '#f0c770',
+      accent: 'rgba(255, 118, 48, 0.52)',
+      text: '#f8cf76',
+      textShadow: 'rgba(255, 78, 18, 0.55)',
+    },
+    snow: {
+      bgCenter: '#e4f0f9',
+      bgMid: '#d2e4f2',
+      bgEdge: '#b7cfe3',
+      grainDark: 'rgba(42, 86, 116, 0.08)',
+      grainLight: 'rgba(255, 255, 255, 0.26)',
+      riverWash: 'rgba(96, 174, 220, 0.18)',
+      riverWave: 'rgba(255, 255, 255, 0.42)',
+      line: '#1f4c68',
+      outerBorder: '#193f57',
+      accent: 'rgba(66, 134, 176, 0.5)',
+      text: '#1b4661',
+      textShadow: 'rgba(255, 255, 255, 0.65)',
+    },
+  }[theme];
+
+  // Deterministic RNG so texture pattern is consistent across rebuilds
+  let seed = theme === 'valley' ? 7711 : theme === 'chibi' ? 8822 : 9933;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  // Base wood / obsidian / frost gradient
+  const rad = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.08, W * 0.5, H * 0.5, H * 0.68);
+  rad.addColorStop(0, style.bgCenter);
+  rad.addColorStop(0.65, style.bgMid);
+  rad.addColorStop(1, style.bgEdge);
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Fine natural horizontal wood/stone grain lines
+  for (let i = 0; i < 420; i++) {
+    const y = rand() * H;
+    const h = 1 + rand() * 3.2;
+    ctx.fillStyle = i % 3 === 0 ? style.grainLight : style.grainDark;
+    ctx.fillRect(0, y, W, h);
+  }
+  // Subtle organic speckle / mineral texture
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * W;
+    const y = rand() * H;
+    const w = 2 + rand() * 8;
+    const h = 1 + rand() * 2;
+    ctx.fillStyle = i % 2 === 0 ? style.grainDark : style.grainLight;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  // Extra subtle ember veins on Chibi volcanic board
+  if (theme === 'chibi') {
+    ctx.strokeStyle = 'rgba(255, 92, 28, 0.14)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 18; i++) {
+      ctx.beginPath();
+      let x = rand() * W;
+      let y = rand() * H;
+      ctx.moveTo(x, y);
+      for (let s = 0; s < 5; s++) {
+        x += (rand() - 0.5) * 90;
+        y += (rand() - 0.5) * 90;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  const leftX = colX(0);
+  const rightX = colX(XIANGQI_COLS - 1);
+  const topY = rowY(0);
+  const bottomY = rowY(XIANGQI_ROWS - 1);
+  const riverTopY = rowY(4);
+  const riverBottomY = rowY(5);
+  const riverMidY = (riverTopY + riverBottomY) * 0.5;
+
+  // Subtle Chu-Han river band wash & decorative ripples inside row 4..5
+  ctx.fillStyle = style.riverWash;
+  ctx.fillRect(leftX, riverTopY, rightX - leftX, riverBottomY - riverTopY);
+
+  ctx.save();
+  ctx.strokeStyle = style.riverWave;
+  ctx.lineWidth = 2.2;
+  for (let i = 0; i < 14; i++) {
+    const rx = leftX + 24 + ((rightX - leftX - 48) * (i + 0.5)) / 14;
+    const ry = riverMidY + ((i % 2 === 0 ? -1 : 1) * (riverBottomY - riverTopY)) * 0.26;
+    ctx.beginPath();
+    ctx.moveTo(rx - 22, ry);
+    ctx.quadraticCurveTo(rx - 10, ry - 6, rx, ry);
+    ctx.quadraticCurveTo(rx + 10, ry + 6, rx + 22, ry);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Outer double ornamental frame outside the 9x10 grid
+  const outerPad = 20;
+  const innerPad = 10;
+  ctx.strokeStyle = style.outerBorder;
+  ctx.lineWidth = 7;
+  ctx.strokeRect(
+    leftX - outerPad,
+    topY - outerPad,
+    rightX - leftX + outerPad * 2,
+    bottomY - topY + outerPad * 2
+  );
+
+  ctx.strokeStyle = style.accent;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(
+    leftX - innerPad,
+    topY - innerPad,
+    rightX - leftX + innerPad * 2,
+    bottomY - topY + innerPad * 2
+  );
+
+  // Decorative traditional corner brackets
+  ctx.strokeStyle = style.outerBorder;
+  ctx.lineWidth = 4;
+  const cArm = 26;
+  const corners = [
+    [leftX - outerPad - 8, topY - outerPad - 8, 1, 1],
+    [rightX + outerPad + 8, topY - outerPad - 8, -1, 1],
+    [leftX - outerPad - 8, bottomY + outerPad + 8, 1, -1],
+    [rightX + outerPad + 8, bottomY + outerPad + 8, -1, -1],
+  ];
+  for (const [cx, cy, dx, dy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + dy * cArm);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + dx * cArm, cy);
+    ctx.stroke();
+  }
+
+  // Main 9x10 Xiangqi grid lines
+  ctx.strokeStyle = style.line;
+  ctx.lineCap = 'square';
+
+  // 10 horizontal lines (row 0..9)
+  for (let r = 0; r < XIANGQI_ROWS; r++) {
+    const y = rowY(r);
+    ctx.lineWidth = r === 0 || r === XIANGQI_ROWS - 1 ? 4.6 : 3.4;
+    ctx.beginPath();
+    ctx.moveTo(leftX, y);
+    ctx.lineTo(rightX, y);
+    ctx.stroke();
+  }
+
+  // 9 vertical lines (col 0..8): edges full length, interior cols 1..7 split by Chu-Han river
+  for (let col = 0; col < XIANGQI_COLS; col++) {
+    const x = colX(col);
+    if (col === 0 || col === XIANGQI_COLS - 1) {
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(x, topY);
+      ctx.lineTo(x, bottomY);
+      ctx.stroke();
+    } else {
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.moveTo(x, topY);
+      ctx.lineTo(x, riverTopY);
+      ctx.moveTo(x, riverBottomY);
+      ctx.lineTo(x, bottomY);
+      ctx.stroke();
+    }
+  }
+
+  // 3x3 Palace diagonal X lines (Black top: col 3..5, row 0..2; Red bottom: col 3..5, row 7..9)
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  // Black palace
+  ctx.moveTo(colX(3), rowY(0));
+  ctx.lineTo(colX(5), rowY(2));
+  ctx.moveTo(colX(5), rowY(0));
+  ctx.lineTo(colX(3), rowY(2));
+  // Red palace
+  ctx.moveTo(colX(3), rowY(7));
+  ctx.lineTo(colX(5), rowY(9));
+  ctx.moveTo(colX(5), rowY(7));
+  ctx.lineTo(colX(3), rowY(9));
+  ctx.stroke();
+
+  // Star-point L-shaped corner markers for cannons & soldiers
+  const drawStarMarker = (row: number, col: number) => {
+    const cx = colX(col);
+    const cy = rowY(row);
+    const gap = 9;
+    const arm = 18;
+    const drawLeft = col > 0;
+    const drawRight = col < XIANGQI_COLS - 1;
+
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    for (const dy of [-1, 1]) {
+      if (drawLeft) {
+        ctx.moveTo(cx - gap - arm, cy + dy * gap);
+        ctx.lineTo(cx - gap, cy + dy * gap);
+        ctx.lineTo(cx - gap, cy + dy * (gap + arm));
+      }
+      if (drawRight) {
+        ctx.moveTo(cx + gap + arm, cy + dy * gap);
+        ctx.lineTo(cx + gap, cy + dy * gap);
+        ctx.lineTo(cx + gap, cy + dy * (gap + arm));
+      }
+    }
+    ctx.stroke();
+  };
+
+  // Cannon star points
+  drawStarMarker(2, 1);
+  drawStarMarker(2, 7);
+  drawStarMarker(7, 1);
+  drawStarMarker(7, 7);
+
+  // Soldier star points
+  for (const col of [0, 2, 4, 6, 8]) {
+    drawStarMarker(3, col);
+    drawStarMarker(6, col);
+  }
+
+  // Chu-Han River calligraphy: 「楚 河」「漢 界」
+  ctx.save();
+  ctx.fillStyle = style.text;
+  ctx.shadowColor = style.textShadow;
+  ctx.shadowBlur = theme === 'chibi' ? 10 : 3;
+  ctx.shadowOffsetY = 1.5;
+  ctx.font =
+    '700 66px "Noto Serif TC", "Kaiti TC", "DFKai-SB", "PingFang TC", "Microsoft JhengHei", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.fillText('楚', colX(1.65), riverMidY + 2);
+  ctx.fillText('河', colX(2.85), riverMidY + 2);
+  ctx.fillText('漢', colX(5.15), riverMidY + 2);
+  ctx.fillText('界', colX(6.35), riverMidY + 2);
+  ctx.restore();
+
+  const tex = toTexture(c, 1, 1, true);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
   cache.set(key, tex);
   return tex;
 }

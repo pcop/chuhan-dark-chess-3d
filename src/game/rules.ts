@@ -7,12 +7,34 @@ import {
   GameMode,
   GameState,
   GameStateSnapshot,
+  GameVariant,
   Move,
   Piece,
   PieceType,
   RuleConfig,
   Side,
 } from './types';
+import {
+  applyXiangqiMove,
+  areGeneralsFacing,
+  createXiangqiInitialState,
+  getAllXiangqiLegalMoves,
+  getXiangqiLegalMovesForPiece,
+  hasCrossedRiver,
+  isInCheck,
+  isInPalace,
+  isInXiangqiBounds,
+  isOnOwnSide,
+} from './xiangqiRules';
+
+export {
+  areGeneralsFacing,
+  hasCrossedRiver,
+  isInCheck,
+  isInPalace,
+  isInXiangqiBounds,
+  isOnOwnSide,
+};
 
 export const PIECE_RANKS: Record<PieceType, number> = {
   general: 7,
@@ -101,6 +123,7 @@ function cloneBoard(board: (string | null)[][]): (string | null)[][] {
 
 export function toSnapshot(state: GameStateSnapshot): GameStateSnapshot {
   return {
+    variant: state.variant,
     board: cloneBoard(state.board),
     pieces: clonePieces(state.pieces),
     currentTurn: state.currentTurn,
@@ -114,12 +137,26 @@ export function toSnapshot(state: GameStateSnapshot): GameStateSnapshot {
       red: state.capturedOrder.red.slice(),
       black: state.capturedOrder.black.slice(),
     },
+    inCheckSide: state.inCheckSide,
+    lastMove: state.lastMove
+      ? {
+          from: { row: state.lastMove.from.row, col: state.lastMove.from.col },
+          to: { row: state.lastMove.to.row, col: state.lastMove.to.col },
+        }
+      : null,
     winner: state.winner,
     winReason: state.winReason,
   };
 }
 
-export function createInitialState(seed?: number): GameState {
+export function createInitialState(
+  seed?: number,
+  variant: GameVariant = 'dark'
+): GameState {
+  if (variant === 'xiangqi') {
+    return createXiangqiInitialState();
+  }
+
   const rng = createRng(seed);
   const pieceList: Piece[] = [];
   const sides: Side[] = ['red', 'black'];
@@ -173,6 +210,7 @@ export function createInitialState(seed?: number): GameState {
   }
 
   return {
+    variant: 'dark',
     board,
     pieces,
     currentTurn: null,
@@ -183,6 +221,8 @@ export function createInitialState(seed?: number): GameState {
     chainPieceId: null,
     chainCount: 0,
     capturedOrder: { red: [], black: [] },
+    inCheckSide: null,
+    lastMove: null,
     winner: null,
     winReason: null,
     history: [],
@@ -211,6 +251,9 @@ export function getLegalMovesForPiece(
   rules: RuleConfig,
   capturesOnly = false
 ): Move[] {
+  if (state.variant === 'xiangqi') {
+    return getXiangqiLegalMovesForPiece(state, pieceId, capturesOnly);
+  }
   const piece = state.pieces[pieceId];
   if (!piece || !piece.alive || !piece.revealed || !piece.pos) return [];
 
@@ -295,6 +338,9 @@ export function getAllLegalMoves(
   rules: RuleConfig
 ): Move[] {
   if (state.winner !== null) return [];
+  if (state.variant === 'xiangqi') {
+    return getAllXiangqiLegalMoves(state);
+  }
 
   if (state.chainPieceId !== null) {
     const chainPiece = state.pieces[state.chainPieceId];
@@ -398,6 +444,9 @@ export function applyMove(
   rules: RuleConfig,
   recordHistory = true
 ): { nextState: GameState; event: GameEvent } {
+  if (state.variant === 'xiangqi') {
+    return applyXiangqiMove(state, move, toSnapshot, recordHistory);
+  }
   const legal = getAllLegalMoves(state, rules);
   const matchedMove = legal.find((m) => isMoveEqual(m, move));
   if (!matchedMove) {
@@ -449,6 +498,8 @@ export function applyMove(
     next.turnNumber += 1;
     next.chainPieceId = null;
     next.chainCount = 0;
+    next.lastMove = null;
+    next.inCheckSide = null;
   } else if (matchedMove.kind === 'move' && matchedMove.to) {
     next.board[matchedMove.from.row][matchedMove.from.col] = null;
     next.board[matchedMove.to.row][matchedMove.to.col] = actor.id;
@@ -459,6 +510,11 @@ export function applyMove(
     next.turnNumber += 1;
     next.chainPieceId = null;
     next.chainCount = 0;
+    next.lastMove = {
+      from: { row: matchedMove.from.row, col: matchedMove.from.col },
+      to: { row: matchedMove.to.row, col: matchedMove.to.col },
+    };
+    next.inCheckSide = null;
   } else if (matchedMove.kind === 'capture' && matchedMove.to) {
     const defId = next.board[matchedMove.to.row][matchedMove.to.col];
     if (!defId) throw new Error('Capture target missing');
@@ -488,6 +544,11 @@ export function applyMove(
     next.board[matchedMove.to.row][matchedMove.to.col] = actor.id;
     actor.pos = { row: matchedMove.to.row, col: matchedMove.to.col };
     next.noProgressMoves = 0;
+    next.lastMove = {
+      from: { row: matchedMove.from.row, col: matchedMove.from.col },
+      to: { row: matchedMove.to.row, col: matchedMove.to.col },
+    };
+    next.inCheckSide = null;
 
     // Check elimination immediately before chain continuation
     const counts = countAliveBySide(next);

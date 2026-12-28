@@ -1,5 +1,7 @@
 export type Side = 'red' | 'black';
 
+export type GameVariant = 'dark' | 'xiangqi';
+
 export type PieceType =
   | 'general'
   | 'advisor'
@@ -10,8 +12,8 @@ export type PieceType =
   | 'soldier';
 
 export interface BoardCoord {
-  row: number; // 0..3
-  col: number; // 0..7
+  row: number; // 0..3 (dark) or 0..9 (xiangqi)
+  col: number; // 0..7 (dark) or 0..8 (xiangqi)
 }
 
 export interface Piece {
@@ -51,7 +53,9 @@ export type WinReason =
   | 'no_moves'
   | 'fifty_move_rule'
   | 'resigned'
-  | 'draw_agreed';
+  | 'draw_agreed'
+  | 'checkmate'
+  | 'stalemate';
 
 export interface GameEvent {
   move: Move;
@@ -63,6 +67,8 @@ export interface GameEvent {
   wasHighRankCannonKill: boolean;
   chainDepth: number;
   isKeyMoment: boolean;
+  causedCheck?: boolean;
+  wasCheckmate?: boolean;
   gameOver?: {
     winner: Side | 'draw';
     reason: WinReason;
@@ -70,6 +76,7 @@ export interface GameEvent {
 }
 
 export interface GameStateSnapshot {
+  variant: GameVariant;
   board: (string | null)[][];
   pieces: Record<string, Piece>;
   currentTurn: Side | null;
@@ -80,6 +87,8 @@ export interface GameStateSnapshot {
   chainPieceId: string | null;
   chainCount: number;
   capturedOrder: { red: string[]; black: string[] };
+  inCheckSide: Side | null;
+  lastMove: { from: BoardCoord; to: BoardCoord } | null;
   winner: Side | 'draw' | null;
   winReason: WinReason | null;
 }
@@ -91,6 +100,23 @@ export interface GameState extends GameStateSnapshot {
 export const BOARD_ROWS = 4;
 export const BOARD_COLS = 8;
 export const FIFTY_MOVE_LIMIT = 50;
+
+export const XIANGQI_ROWS = 10;
+export const XIANGQI_COLS = 9;
+export const XIANGQI_NO_PROGRESS_LIMIT = 120;
+
+export function getBoardDimensions(variant: GameVariant): {
+  rows: number;
+  cols: number;
+} {
+  return variant === 'xiangqi'
+    ? { rows: XIANGQI_ROWS, cols: XIANGQI_COLS }
+    : { rows: BOARD_ROWS, cols: BOARD_COLS };
+}
+
+export function getNoProgressLimit(variant: GameVariant): number {
+  return variant === 'xiangqi' ? XIANGQI_NO_PROGRESS_LIMIT : FIFTY_MOVE_LIMIT;
+}
 
 export const DEFAULT_RULE_CONFIG: RuleConfig = {
   cannonCaptureFaceDown: false,

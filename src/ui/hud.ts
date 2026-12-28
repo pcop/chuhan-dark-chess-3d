@@ -3,9 +3,9 @@ import { getSideStats, PIECE_CHARS } from '../game/rules';
 import { COMPANY_NAMES, getCharacterProfile, TERRAIN_META } from '../game/story';
 import {
   AIDifficulty,
-  FIFTY_MOVE_LIMIT,
   GameMode,
   GameState,
+  getNoProgressLimit,
   Piece,
   PieceType,
   RuleConfig,
@@ -224,16 +224,21 @@ export class GameHUD {
 
     const redLeft = Object.values(state.pieces).filter((p) => p.alive && p.side === 'red').length;
     const blackLeft = Object.values(state.pieces).filter((p) => p.alive && p.side === 'black').length;
+    const noProgressLimit = getNoProgressLimit(state.variant);
+    const isXiangqi = state.variant === 'xiangqi';
+    const inCheck = Boolean(state.inCheckSide && !state.winner);
+    const checkSideName = state.inCheckSide ? COMPANY_NAMES[state.inCheckSide] : '';
 
     // Desktop two-pill top bar
     this.topBarDesktop.innerHTML = `
       <div class="hud-pill">
         <span class="turn-dot ${dotClass}"></span>
         <strong>${turnLabel}</strong>
+        ${inCheck ? `<span class="check-badge" title="${checkSideName}正被將軍！">將軍！</span>` : ''}
         <span style="opacity:0.4;">|</span>
         <span>第 ${state.turnNumber} 回合</span>
         <span style="opacity:0.4;">|</span>
-        <span title="連續無翻無吃達 50 步自動判和">和平步數 ${state.noProgressMoves}/${FIFTY_MOVE_LIMIT}</span>
+        <span title="${isXiangqi ? `連續 60 回合（${noProgressLimit} 步）無吃子自動判和` : `連續無翻無吃達 ${noProgressLimit} 步自動判和`}">和平步數 ${state.noProgressMoves}/${noProgressLimit}</span>
       </div>
       <div class="hud-pill">
         <span class="red-txt">紅剩 ${redLeft}</span>
@@ -259,6 +264,7 @@ export class GameHUD {
       <div class="hud-m-turn">
         <span class="turn-dot ${dotClass}"></span>
         <span class="hud-m-label">${compactTurnLabel}</span>
+        ${inCheck ? `<span class="check-badge check-badge-mobile">將軍！</span>` : ''}
       </div>
       <div class="hud-m-meta">
         <span class="hud-m-counts"><span class="red-txt">紅${redLeft}</span><span class="hud-sep">·</span><span class="black-txt">黑${blackLeft}</span></span>
@@ -300,7 +306,7 @@ export class GameHUD {
       }
       <button type="button" class="btn ${displayMode === 'tactical' ? 'btn-gold' : ''}" data-act="displayMode">${modeLabel}</button>
       <button type="button" class="btn ${isTopDown ? 'btn-gold' : ''}" data-act="topDown">俯視視角</button>
-      <button type="button" class="btn ${this.statsOpen ? 'btn-active' : ''}" data-act="stats">${this.statsOpen ? '隱藏戰損' : '階級與戰損'}</button>
+      <button type="button" class="btn ${this.statsOpen ? 'btn-active' : ''}" data-act="stats">${this.statsOpen ? '隱藏戰損' : isXiangqi ? '象棋戰損' : '階級與戰損'}</button>
       <button type="button" class="btn" data-act="resetCam">回正視角</button>
       <button type="button" class="btn" data-act="rot180">旋轉 180°</button>
       <button type="button" class="btn" data-act="undo" ${canUndo ? '' : 'disabled'}>悔棋</button>
@@ -409,20 +415,21 @@ export class GameHUD {
       return;
     }
     const prof = getCharacterProfile(piece.side, piece.type);
+    const isXiangqi = this.lastState?.variant === 'xiangqi';
     const hasChain = !this.chainFloating.classList.contains('hidden');
     this.inspectCard.className = `inspect-card ${piece.side}${hasChain ? ' has-chain-btn' : ''}`;
     this.inspectCard.innerHTML = `
       <div class="inspect-desktop">
         <div class="inspect-title">
           <span>${prof.char} ${prof.name}</span>
-          <span style="font-size:11px;color:#f2c14e;">階級 ${prof.rank}</span>
+          <span style="font-size:11px;color:#f2c14e;">${isXiangqi ? (piece.side === 'red' ? '紅軍' : '黑軍') : `階級 ${prof.rank}`}</span>
         </div>
         <div class="inspect-sub">${prof.company} · ${prof.title}</div>
         <div class="inspect-quote">${prof.catchphrase}</div>
       </div>
       <div class="inspect-mobile">
         <span class="inspect-m-head">${prof.char} ${prof.name}</span>
-        <span class="inspect-m-lv">Lv.${prof.rank}</span>
+        <span class="inspect-m-lv">${isXiangqi ? prof.title : `Lv.${prof.rank}`}</span>
         <span class="inspect-m-sep">｜</span>
         <span class="inspect-m-quote">${prof.catchphrase}</span>
       </div>
@@ -669,6 +676,8 @@ export class GameHUD {
     const tMeta = TERRAIN_META[theme];
     const redStats = getSideStats(state, 'red');
     const blackStats = getSideStats(state, 'black');
+    const isXiangqi = state.variant === 'xiangqi';
+    const noProgressLimit = getNoProgressLimit(state.variant);
     const hiddenTotal = Object.values(state.pieces).filter((p) => p.alive && !p.revealed).length;
 
     const rows = RANK_ORDER.map((type) => {
@@ -678,24 +687,31 @@ export class GameHUD {
         <tr>
           <td class="red-txt"><strong>${PIECE_CHARS.red[type]}</strong></td>
           <td>${r.alive}/${r.total}</td>
-          <td style="opacity:0.75;">→</td>
+          <td style="opacity:0.75;">${isXiangqi ? '·' : '→'}</td>
           <td class="black-txt"><strong>${PIECE_CHARS.black[type]}</strong></td>
           <td>${b.alive}/${b.total}</td>
         </tr>
       `;
     }).join('');
 
+    const drawerTitle = isXiangqi
+      ? '標準象棋戰損表（紅先黑後）'
+      : `階級與戰損表（未翻 ${hiddenTotal} 子）`;
+    const ruleNote = isXiangqi
+      ? '車直・馬日・象田・炮隔子・王不見王｜士帥守九宮｜兵過河可橫行'
+      : '帥/將 &gt; 仕/士 &gt; 相/象 &gt; 俥/車 &gt; 傌/馬 &gt; 炮/包 &gt; 兵/卒｜兵卒剋帥將｜炮隔一子跳吃';
+
     this.statsDrawer.innerHTML = `
       <div class="stats-header">
-        <div class="stats-title">階級與戰損表（未翻 ${hiddenTotal} 子）</div>
+        <div class="stats-title">${drawerTitle}</div>
         <button type="button" class="btn stats-close-btn" data-act="closeStats" aria-label="關閉戰損表">✕</button>
       </div>
       <div class="stats-meta-strip">
         <span>地形：<strong class="gold-txt">${tMeta.name}</strong></span>
-        <span>和平步數：<strong>${state.noProgressMoves}/${FIFTY_MOVE_LIMIT}</strong></span>
+        <span>和平步數：<strong>${state.noProgressMoves}/${noProgressLimit}</strong></span>
       </div>
       <div class="stats-rule-note">
-        帥/將 &gt; 仕/士 &gt; 相/象 &gt; 俥/車 &gt; 傌/馬 &gt; 炮/包 &gt; 兵/卒｜兵卒剋帥將｜炮隔一子跳吃
+        ${ruleNote}
       </div>
       <table class="stats-table">
         <thead>

@@ -3,6 +3,8 @@ import {
   GameEvent,
   GameMode,
   GameState,
+  GameVariant,
+  getNoProgressLimit,
   PieceType,
   Side,
   TerrainTheme,
@@ -298,10 +300,57 @@ export function getCharacterProfile(side: Side, type: PieceType): CharacterProfi
 export function getIntroSkit(
   mode: GameMode,
   difficulty: AIDifficulty,
-  terrain: TerrainTheme
+  terrain: TerrainTheme,
+  variant: GameVariant = 'dark'
 ): SkitLine[] {
   const tMeta = TERRAIN_META[terrain];
   const ai = AI_PERSONAS[difficulty];
+
+  if (variant === 'xiangqi') {
+    if (mode === 'pvp') {
+      return [
+        {
+          speaker: '旁白 HR',
+          side: 'narrator',
+          role: '團建總裁判',
+          text: `歡迎來到【${tMeta.name}】楚河漢界大盤戰場！兩家公司 32 位社畜全軍正式列陣，今天來場正統標準象棋決戰！`,
+        },
+        {
+          speaker: '項總董事長',
+          side: 'red',
+          role: '霸王集團',
+          text: '紅方先手搶攻！車馬炮全數壓境，今天不把對面將軍絕殺，茶水間咖啡豆預算就全歸我們霸王集團！',
+        },
+        {
+          speaker: '劉執行長',
+          side: 'black',
+          role: '漢王科技',
+          text: '少畫大餅！九宮格防線已經就位，提醒兩位：王不見王、禁送將，保護好自家董事長別被當場簽離職單！',
+        },
+      ];
+    }
+
+    return [
+      {
+        speaker: '旁白 HR',
+        side: 'narrator',
+        role: '戰場廣播',
+        text: `【${tMeta.name}】楚河漢界標準大盤開戰！今天的對手是 ${ai.name}（${ai.badge}），兩軍 32 名員工已列陣完畢！`,
+      },
+      {
+        speaker: ai.name,
+        side: 'black',
+        role: ai.title,
+        text: `${ai.quote} 敢跨過楚河漢界，就讓你見識正統象棋的職場鐵拳！`,
+      },
+      {
+        speaker: '實習生小王',
+        side: 'red',
+        role: '霸王集團先鋒',
+        text: '你執紅先手搶攻！車直、馬日、炮隔子，記得死守九宮保護董事長別被將軍絕殺——等我過了河就能左右橫掃全場啦！',
+      },
+    ];
+  }
 
   if (mode === 'pvp') {
     return [
@@ -373,6 +422,32 @@ export function getBanterForEvent(
     };
   }
 
+  if (event.wasCheckmate) {
+    return {
+      target: 'actor',
+      speaker: actorProf.name,
+      side: event.actorPiece.side,
+      text: pick([
+        '將軍絕殺！董事長別跑了，這份離職單請立刻簽名蓋章！！',
+        '九宮格全面封鎖！對面老闆無路可退，今天全員提早下班！',
+        '絕殺收工！這一手直接寫進年度最佳 KPI 案例！！',
+      ]),
+    };
+  }
+
+  if (event.causedCheck) {
+    return {
+      target: 'actor',
+      speaker: actorProf.name,
+      side: event.actorPiece.side,
+      text: pick([
+        '將軍！緊急會議警報響起，對面董事長快叫特助護駕啊！',
+        '將軍啦！老闆你辦公桌著火了，還不快移駕九宮格躲起來！',
+        '叮叮叮——將軍警告！請對手立即啟動危機處理 SOP 護駕！',
+      ]),
+    };
+  }
+
   if (event.wasFriendlyFire && event.capturedPiece) {
     const defProf = getCharacterProfile(event.capturedPiece.side, event.capturedPiece.type);
     return {
@@ -427,7 +502,7 @@ export function getBanterForEvent(
   }
 
   if (event.move.kind === 'capture' && event.capturedPiece) {
-    if (Math.random() > 0.65) return null;
+    if (!event.isKeyMoment && Math.random() > 0.65) return null;
     const defProf = getCharacterProfile(event.capturedPiece.side, event.capturedPiece.type);
     return {
       target: 'actor',
@@ -477,14 +552,23 @@ export function getSettlementSummary(
 ): SettlementSummary {
   const redCaptured = state.capturedOrder.red.length;
   const blackCaptured = state.capturedOrder.black.length;
+  const isXiangqi = state.variant === 'xiangqi';
+  const noProgressLimit = getNoProgressLimit(state.variant);
 
   if (state.winner === 'draw') {
-    const isFifty = state.winReason === 'fifty_move_rule';
+    const isLimitDraw = state.winReason === 'fifty_move_rule';
+    const headline = isLimitDraw
+      ? isXiangqi
+        ? `連續 60 回合（${noProgressLimit} 步）無吃子 — 楚河漢界握手言和！`
+        : '連續 50 步和平摸魚 — 自動判和！'
+      : '雙方握手言和，直接下班吃熱炒！';
     return {
       stamp: '會議無限延期',
       grade: 'B',
-      headline: isFifty ? '連續 50 步和平摸魚 — 自動判和！' : '雙方握手言和，直接下班吃熱炒！',
-      verdict: '誰也說服不了誰，決議把問題留給下個月的跨部門同步會再繼續討論。',
+      headline,
+      verdict: isXiangqi
+        ? '楚河漢界攻守僵持不下，兩邊董事長宣佈休兵，把 KPI 爭議留到下季董事會再議！'
+        : '誰也說服不了誰，決議把問題留給下個月的跨部門同步會再繼續討論。',
       mvpTitle: '最會摸魚獎',
       mvpText: `本局共 ${state.turnNumber} 回合，紅方下班 ${redCaptured} 人、黑方下班 ${blackCaptured} 人。`,
     };
@@ -496,13 +580,23 @@ export function getSettlementSummary(
 
   if (mode === 'pvp') {
     const reasonText =
-      state.winReason === 'resigned'
+      state.winReason === 'checkmate'
+        ? '將軍絕殺！對手董事長被迫當場簽下離職單'
+        : state.winReason === 'stalemate'
+        ? '困斃！對手全公司被封鎖無路可退'
+        : state.winReason === 'resigned'
         ? '對手當場甩出辭呈投降'
         : state.winReason === 'no_moves'
         ? '對手全體員工卡死無路可走'
         : '對手全員被迫打卡下班';
+    const stamp =
+      state.winReason === 'checkmate'
+        ? '將軍絕殺制霸'
+        : state.winReason === 'stalemate'
+        ? '全司封鎖完勝'
+        : '年度冠軍部門';
     return {
-      stamp: '年度冠軍部門',
+      stamp,
       grade: 'S+',
       headline: `${winCompany} 制霸全場！`,
       verdict: `${reasonText}！獲勝方正式贏得茶水間永久咖啡豆支配權！`,
@@ -513,16 +607,34 @@ export function getSettlementSummary(
 
   const ai = AI_PERSONAS[difficulty];
   if (humanWon) {
+    const isCheckmate = state.winReason === 'checkmate';
+    const isStalemate = state.winReason === 'stalemate';
+    const stamp = isCheckmate
+      ? '將軍絕殺核准'
+      : isStalemate
+      ? '困斃封鎖核准'
+      : '特優升職核准';
+    const headline = isCheckmate
+      ? `將軍絕殺！恭喜擊敗 ${ai.name}！`
+      : isStalemate
+      ? `困斃完封！恭喜擊敗 ${ai.name}！`
+      : `恭喜擊敗 ${ai.name}！`;
+    const baseVerdict =
+      difficulty === 'hard'
+        ? '連腹黑總監都被你打到去茶水間寫檢討書，明年頭香加薪非你莫屬！'
+        : difficulty === 'normal'
+        ? '成功讓爆肝組長老王乖乖打卡下班，今晚你不用加班！'
+        : '輕鬆教育實習菜鳥阿明，順便領走了今日份的雞排津貼！';
+    const verdict = isCheckmate
+      ? `將軍絕殺！對手董事長被迫當場簽下離職單！${baseVerdict}`
+      : isStalemate
+      ? `困斃！對手全公司被徹底封鎖無路可退！${baseVerdict}`
+      : baseVerdict;
     return {
-      stamp: '特優升職核准',
+      stamp,
       grade: difficulty === 'hard' ? 'S++' : difficulty === 'normal' ? 'S' : 'A',
-      headline: `恭喜擊敗 ${ai.name}！`,
-      verdict:
-        difficulty === 'hard'
-          ? '連腹黑總監都被你打到去茶水間寫檢討書，明年頭香加薪非你莫屬！'
-          : difficulty === 'normal'
-          ? '成功讓爆肝組長老王乖乖打卡下班，今晚你不用加班！'
-          : '輕鬆教育實習菜鳥阿明，順便領走了今日份的雞排津貼！',
+      headline,
+      verdict,
       mvpTitle: '社畜奇蹟',
       mvpText: `${winCompany} 勝出 ｜ 共 ${state.turnNumber} 回合 ｜ 成功送對手 ${
         state.winner === 'red' ? blackCaptured : redCaptured
@@ -530,14 +642,27 @@ export function getSettlementSummary(
     };
   }
 
+  const isCheckmateLoss = state.winReason === 'checkmate';
+  const isStalemateLoss = state.winReason === 'stalemate';
   return {
-    stamp: '留校察看加班',
+    stamp: isCheckmateLoss
+      ? '遭到將軍絕殺'
+      : isStalemateLoss
+      ? '全司慘遭困斃'
+      : '留校察看加班',
     grade: 'C-',
-    headline: `慘遭 ${ai.name} 職場碾壓！`,
-    verdict:
-      difficulty === 'hard'
-        ? '總監笑著拍拍你的肩：「這局表現很有進步空間，週報記得補上。」'
-        : '別氣餒，先去場邊休息區喝杯冰美式，再戰一局把 KPI 討回來！',
+    headline: isCheckmateLoss
+      ? `慘遭 ${ai.name} 將軍絕殺！`
+      : isStalemateLoss
+      ? `慘遭 ${ai.name} 全面困斃！`
+      : `慘遭 ${ai.name} 職場碾壓！`,
+    verdict: isCheckmateLoss
+      ? '自家董事長在九宮格無路可退，被迫簽下離職單…先去茶水間喝杯冰美式，再殺回來雪恥！'
+      : isStalemateLoss
+      ? '全公司被對手徹底封鎖無路可退，連摸魚的縫隙都沒留！重整陣型再戰一局！'
+      : difficulty === 'hard'
+      ? '總監笑著拍拍你的肩：「這局表現很有進步空間，週報記得補上。」'
+      : '別氣餒，先去場邊休息區喝杯冰美式，再戰一局把 KPI 討回來！',
     mvpTitle: '復盤統計',
     mvpText: `對手 ${winCompany} 勝出 ｜ 共 ${state.turnNumber} 回合 ｜ 你方被送下班 ${
       p1Side === 'red' ? redCaptured : blackCaptured

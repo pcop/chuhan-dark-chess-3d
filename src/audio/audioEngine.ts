@@ -472,6 +472,23 @@ export class AudioEngine {
     this.tone(1046.5, t + 0.48, 0.55, 'triangle', 0.28, this.sfxGain);
   }
 
+  public playCheckAlert(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain) return;
+    const t = this.ctx.currentTime;
+    // Crisp, tense ancient bronze gong + double alarm chime
+    this.noiseBurst(t, 0.09, 0.24, 1800);
+    this.tone(880, t, 0.3, 'triangle', 0.24, this.sfxGain);
+    this.tone(1318.51, t, 0.24, 'sine', 0.16, this.sfxGain);
+    this.tone(246.94, t, 0.5, 'sawtooth', 0.13, this.sfxGain, 680);
+
+    const t2 = t + 0.14;
+    this.noiseBurst(t2, 0.08, 0.2, 2200);
+    this.tone(1046.5, t2, 0.42, 'triangle', 0.28, this.sfxGain);
+    this.tone(1567.98, t2, 0.34, 'sine', 0.18, this.sfxGain);
+    this.tone(293.66, t2, 0.56, 'sawtooth', 0.12, this.sfxGain, 760);
+  }
+
   public playUndo(): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
